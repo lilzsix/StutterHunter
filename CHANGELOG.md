@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+- Corrige un bucle del grabador: si PresentMon fallaba al arrancar se relanzaba sin parar creando miles de archivos vacíos. Ahora hay pausa entre trozos, se detiene tras 3 fallos seguidos y tiene un tope total (`grabar.template.cmd`).
+- Prueba nueva `tests/Test-Recorder.ps1`.
+
 ## 0.3.2
 - Los fotogramas se graban en trozos de 5 min y los leídos se borran solos: el disco ya no crece.
 - README: dónde iniciar el programa y cómo hacer que arranque con Windows.

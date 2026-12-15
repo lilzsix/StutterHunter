@@ -15,14 +15,14 @@ if ($Uninstall) {
   Remove-Item $lnk -Force -ErrorAction SilentlyContinue
   Remove-ItemProperty $runKey -Name StutterHunter -ErrorAction SilentlyContinue
   if (Test-Path $Target) {
-    if ($KeepData) { Get-ChildItem $Target -File | ? { $_.Name -in 'StutterHunter.ps1','Iniciar StutterHunter.bat','PresentMon.exe','grabar.cmd' } | Remove-Item -Force }
+    if ($KeepData) { Get-ChildItem $Target -File | ? { $_.Name -in 'StutterHunter.ps1','Iniciar StutterHunter.bat','PresentMon.exe','grabar.cmd','grabar.template.cmd' } | Remove-Item -Force }
     else { Remove-Item $Target -Recurse -Force }
   }
   Write-Host 'StutterHunter desinstalado.'; return
 }
 
 New-Item -ItemType Directory -Force $Target | Out-Null
-foreach ($f in 'StutterHunter.ps1','Iniciar StutterHunter.bat','LICENSE','README.md') {
+foreach ($f in 'StutterHunter.ps1','grabar.template.cmd','Iniciar StutterHunter.bat','LICENSE','README.md') {
   $src = Join-Path $PSScriptRoot $f
   if (Test-Path $src) { Copy-Item $src $Target -Force }
 }

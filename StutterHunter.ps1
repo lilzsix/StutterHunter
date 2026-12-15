@@ -301,12 +301,11 @@ $mRec.Add_Click({
   if (-not (Ensure-PresentMon)) { return }
   $cmd = Join-Path $dir 'grabar.cmd'
   $ex = ($blocked + @($cfg.ignore) | % { '--exclude ' + ($_ -replace '\.exe$','') + '.exe' }) -join ' '
-  # graba en trozos de 5 minutos (frames-N.csv) para que el disco no crezca; los trozos viejos los borra StutterHunter
-  $lines = @('@echo off', 'setlocal enabledelayedexpansion',
-    "del `"$dir\frames-*.csv`" `"$dir\frametimes.csv`" >nul 2>&1", "del `"$dir\presentmon-err.txt`" >nul 2>&1", 'set N=100000', ':loop', 'set /a N+=1',
-    "`"$dir\PresentMon.exe`" --stop_existing_session $ex --output_stdout --no_console_stats --v1_metrics --timed 300 --terminate_after_timed > `"$dir\frames-!N!.csv`" 2>> `"$dir\presentmon-err.txt`"",
-    'goto loop')
-  $lines -join "`r`n" | Set-Content $cmd -Encoding ASCII
+  # graba en trozos de 5 minutos (frames-N.csv) para que el disco no crezca; los trozos viejos los borra StutterHunter.
+  # La plantilla se detiene sola si PresentMon falla 3 veces seguidas (nunca entra en bucle).
+  $tpl = Join-Path $dir 'grabar.template.cmd'
+  if (-not (Test-Path $tpl)) { Log 'falta grabar.template.cmd: reinstala StutterHunter'; return }
+  (Get-Content $tpl -Raw).Replace('__DIR__',$dir).Replace('__EXCLUDES__',$ex).Replace('__SECONDS__','300') | Set-Content $cmd -Encoding ASCII
   Start-Process cmd -Verb RunAs -WindowStyle Minimized -ArgumentList '/c',"`"$cmd`""
   $tray.ShowBalloonTip(4000,'StutterHunter','Acepta el aviso de Windows para empezar a medir los fotogramas.','Info')
 })

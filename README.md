@@ -76,7 +76,9 @@ Todo se queda en tu PC. Lo único que sale a la red son los pings a tu router y 
 ```powershell
 powershell -STA -ExecutionPolicy Bypass -File tests\Test-Simulation.ps1
 ```
-Simula un juego a pantalla completa con un tirón y comprueba detección, aviso, informe, borrado de trozos viejos y que no haya errores internos (muestra una ventana negra ~25 s; no uses el PC mientras corre).
+`tests\Test-Recorder.ps1` prueba el grabador con un PresentMon falso (se detiene solo si falla 3 veces seguidas y graba trozos si funciona).
+
+`Test-Simulation.ps1` simula un juego a pantalla completa con un tirón y comprueba detección, aviso, informe, borrado de trozos viejos y que no haya errores internos (muestra una ventana negra ~25 s; no uses el PC mientras corre).
 
 ## Hoja de ruta
 Publicar en winget · temperatura de CPU · soporte completo AMD/Intel · overlay en pantalla completa exclusiva.
