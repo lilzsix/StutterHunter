@@ -4,6 +4,8 @@
 param([string]$Csv = '', [switch]$Test)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$script:Version = '0.4.1'
+$updBase = 'https://raw.githubusercontent.com/lilzsix/StutterHunter/main/'
 $cfgPath = Join-Path $dir 'config.json'
 $logPath = Join-Path $dir ('registro-' + (Get-Date -f 'yyyy-MM-dd') + '.log')
 # una sola copia a la vez (se omite en modo prueba)
@@ -21,6 +23,7 @@ if (-not $cfg.PSObject.Properties['ignore']) { $cfg | Add-Member -NotePropertyNa
 # ajustes (editables en config.json): stutterMs = ms minimos para considerar tiron; sound = sonido al avisar
 if (-not $cfg.PSObject.Properties['stutterMs']) { $cfg | Add-Member -NotePropertyName stutterMs -NotePropertyValue 40 }
 if (-not $cfg.PSObject.Properties['sound']) { $cfg | Add-Member -NotePropertyName sound -NotePropertyValue $false }
+if (-not $cfg.PSObject.Properties['autoUpdate']) { $cfg | Add-Member -NotePropertyName autoUpdate -NotePropertyValue $true }
 if (-not $cfg.PSObject.Properties['overlay']) { $cfg | Add-Member -NotePropertyName overlay -NotePropertyValue $false }
 
 # ---- deteccion automatica del juego: el programa en primer plano que dibuja fotogramas o esta a pantalla completa ----
@@ -279,6 +282,7 @@ $mLog = $menu.Items.Add('Ver registro de hoy')
 $mRep = $menu.Items.Add('Ver ultimo informe')
 $mCfg = $menu.Items.Add('Abrir configuracion (config.json)')
 $mOv = $menu.Items.Add('Overlay de FPS sobre el juego'); $mOv.CheckOnClick = $true; $mOv.Checked = [bool]$cfg.overlay
+$mUpd = $menu.Items.Add("Buscar actualizaciones (v$($script:Version))")
 $mAuto = $menu.Items.Add('Arrancar con Windows'); $mAuto.CheckOnClick = $true
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $mAuto.Checked = [bool](Get-ItemProperty $runKey -Name StutterHunter -ErrorAction SilentlyContinue)
@@ -366,11 +370,57 @@ $mExit.Add_Click({
   $tray.Visible = $false; [Windows.Forms.Application]::Exit()
 })
 
+# ---- actualizacion: compara VERSION en GitHub; si hay una mas nueva, pregunta y reemplaza los archivos del programa ----
+$script:updTask = $null; $script:updManual = $false; $script:nextUpd = (Get-Date).AddSeconds(25)
+function Start-UpdateCheck($manual) {
+  if ($script:updTask) { return }
+  $script:updManual = $manual
+  try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = 'StutterHunter'
+    $script:updTask = $wc.DownloadStringTaskAsync($updBase + 'VERSION?' + [guid]::NewGuid().ToString('N'))
+  } catch { Log "actualizacion: $_" }
+}
+function Apply-Update($newVer) {
+  $tmp = Join-Path $env:TEMP ('sh-upd-' + [guid]::NewGuid().ToString('N').Substring(0,8)); New-Item -ItemType Directory $tmp | Out-Null
+  try {
+    $files = 'StutterHunter.ps1','grabar.template.cmd','Parar-Grabacion.ps1'
+    $wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = 'StutterHunter'
+    foreach ($f in $files) {
+      $wc.DownloadFile($updBase + $f + '?' + [guid]::NewGuid().ToString('N'), (Join-Path $tmp $f))
+      if ((Get-Item (Join-Path $tmp $f)).Length -lt 50) { throw "archivo vacio: $f" }
+      if ($f -like '*.ps1') { $e = $null; [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $tmp $f),[ref]$null,[ref]$e); if ($e.Count) { throw "$f no es valido" } }
+    }
+    $bk = Join-Path $dir 'backup'; New-Item -ItemType Directory $bk -Force | Out-Null
+    foreach ($f in $files) { if (Test-Path (Join-Path $dir $f)) { Copy-Item (Join-Path $dir $f) $bk -Force }; Copy-Item (Join-Path $tmp $f) $dir -Force }
+    Log "actualizado a $newVer (copia de la version anterior en backup\)"
+    $cmd = "Start-Sleep 4; Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-STA','-File','$dir\StutterHunter.ps1'"
+    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    $mExit.PerformClick()
+  } catch { Log "actualizacion fallida: $_"; [Windows.Forms.MessageBox]::Show("No se pudo actualizar: $_`nSe sigue usando la version actual.",'StutterHunter','OK','Warning') | Out-Null }
+  finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+function Poll-Update {
+  if (-not $script:updTask -and $cfg.autoUpdate -and (Get-Date) -ge $script:nextUpd -and -not $script:curGame -and -not $Csv -and -not $Test) {
+    $script:nextUpd = (Get-Date).AddHours(24); Start-UpdateCheck $false
+  }
+  if (-not $script:updTask -or -not $script:updTask.IsCompleted) { return }
+  $t = $script:updTask; $script:updTask = $null; $manual = $script:updManual
+  if ($t.IsFaulted -or $t.IsCanceled) { Log 'actualizacion: sin conexion con GitHub'; if ($manual) { $tray.ShowBalloonTip(3000,'StutterHunter','No se pudo comprobar (sin conexion).','Warning') }; return }
+  $v = $null
+  if (-not [version]::TryParse($t.Result.Trim(), [ref]$v)) { Log 'actualizacion: version ilegible'; return }
+  if ($v -gt [version]$script:Version) {
+    $a = [Windows.Forms.MessageBox]::Show("Hay una version nueva de StutterHunter: $v (tienes $($script:Version)).`n`nSe descargara de github.com/lilzsix/StutterHunter y se reiniciara el programa. Se guarda una copia de la actual en la carpeta backup.`n`nActualizar ahora?",'StutterHunter','YesNo','Question')
+    if ($a -eq 'Yes') { Apply-Update $v } else { Log "actualizacion $v pospuesta" }
+  } elseif ($manual) { $tray.ShowBalloonTip(3000,'StutterHunter',"Ya tienes la ultima version ($($script:Version)).",'Info') }
+}
+$mUpd.Add_Click({ Start-UpdateCheck $true })
+
 $timer = New-Object Windows.Forms.Timer; $timer.Interval = 1500
 $timer.Add_Tick({
   try {
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $script:tick++; DetectGame; Sample; ReadFrames
+    $script:tick++; DetectGame; Sample; ReadFrames; Poll-Update
     if (SystemAlert) { $script:pending += [pscustomobject]@{ ms=0; causa=(Causas) } }
     $since = ((Get-Date)-$script:lastAlert).TotalSeconds
     if ($script:pending.Count -gt 0 -and $since -ge 10) {

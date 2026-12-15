@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.1
+- Actualización: al abrir (y cada 24 h, solo si no hay juego en marcha) compara `VERSION` con GitHub; si hay una nueva, pregunta y reemplaza los archivos del programa, guardando copia en `backup\`. Menú **Buscar actualizaciones**; se desactiva con `"autoUpdate": false` en config.json.
+
 ## 0.4.0
 - Nuevo botón **Parar grabación de fotogramas** en el menú (`Parar-Grabacion.ps1` + señal `stop.flag`).
 
