@@ -1,17 +1,20 @@
 ﻿# StutterHunter - detects stutter in whatever game you launch and tells you the likely cause.
 # Tray icon. Right click: record frames (asks for admin), ignore a program, open log, exit.
 # MIT License. Frame capture uses Intel's PresentMon (downloaded on demand, never bundled).
-param([string]$Csv = '')
+param([string]$Csv = '', [switch]$Test)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $cfgPath = Join-Path $dir 'config.json'
 $logPath = Join-Path $dir ('registro-' + (Get-Date -f 'yyyy-MM-dd') + '.log')
-# una sola copia a la vez (se omite en modo prueba con -Csv)
-if (-not $Csv) {
+# una sola copia a la vez (se omite en modo prueba)
+if (-not $Csv -and -not $Test) {
   $mutex = New-Object Threading.Mutex($false,'Local\StutterHunter')
   if (-not $mutex.WaitOne(0)) { exit }
-  $Csv = Join-Path $dir 'frametimes.csv'
 }
+# Los fotogramas se graban en trozos de 5 min (frames-N.csv); los trozos ya leidos se borran solos,
+# asi el espacio en disco nunca crece. Con -Csv se lee un unico archivo (pruebas).
+$chunks = -not $Csv
+$curCsv = ''
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{ ignore = @() } }
 if (-not $cfg.PSObject.Properties['ignore']) { $cfg | Add-Member -NotePropertyName ignore -NotePropertyValue @() }
@@ -73,9 +76,17 @@ $sEvents = New-Object 'System.Collections.Generic.List[object]'
 $sCauses = @{}
 $histPath = Join-Path $dir 'historial.csv'
 function StartSession($g) { EndSession; $script:sGame = $g; $script:sStart = Get-Date; $script:sFrames.Clear(); $script:sEvents.Clear(); $script:sCauses = @{} }
+# Borra los trozos de fotogramas ya leidos. El mas reciente se conserva mientras PresentMon siga grabando.
+function CleanChunks {
+  if (-not $script:chunks) { return }
+  $files = @(Get-ChildItem $dir -Filter 'frames-*.csv' -ErrorAction SilentlyContinue | sort LastWriteTime -Descending)
+  $skip = if (Get-Process PresentMon -ErrorAction SilentlyContinue) { 1 } else { 0 }
+  foreach ($f in ($files | select -Skip $skip)) { try { Remove-Item $f.FullName -Force -ErrorAction Stop } catch {} }
+}
 function EndSession {
   if (-not $script:sGame) { return }
   $g = $script:sGame; $script:sGame = ''
+  CleanChunks
   if ($script:sFrames.Count -lt 300 -and $script:sEvents.Count -eq 0) { return }
   try { $p = Write-Report $g; Log "Informe guardado: $p"; $script:lastReport = $p
     $tray.ShowBalloonTip(5000,'StutterHunter',"Informe de $g listo. Clic derecho > Ver ultimo informe.",'Info') } catch { Log "error en informe: $_" }
@@ -221,10 +232,19 @@ function SystemAlert {
 }
 
 function ReadFrames {
-  if (-not (Test-Path $Csv)) { return }
-  try { $fs = [IO.File]::Open($Csv,'Open','Read','ReadWrite,Delete') } catch { return }
+  $path = $Csv
+  if ($script:chunks) {
+    $files = @(Get-ChildItem $dir -Filter 'frames-*.csv' -ErrorAction SilentlyContinue | sort LastWriteTime -Descending)
+    if ($files.Count -eq 0) { return }
+    $path = $files[0].FullName
+    if ($files.Count -gt 1) { CleanChunks }                                  # los trozos antiguos ya no hacen falta
+    if ($path -ne $script:curCsv) { if ($script:curCsv) { $script:pos = -1 }; $script:curCsv = $path; $script:rest = '' }   # trozo nuevo: leer desde el principio
+  }
+  if (-not (Test-Path $path)) { return }
+  try { $fs = [IO.File]::Open($path,'Open','Read','ReadWrite,Delete') } catch { return }
   try {
-    if ($script:pos -eq 0) { $script:pos = [Math]::Max(0,$fs.Length-4000) }
+    if ($script:pos -lt 0) { $script:pos = 0 }
+    elseif ($script:pos -eq 0) { $script:pos = [Math]::Max(0,$fs.Length-4000) }
     if ($fs.Length -lt $script:pos) { $script:pos = 0 }
     if ($fs.Length -le $script:pos) { return }
     $fs.Position = $script:pos; $buf = New-Object byte[] ($fs.Length-$script:pos)
@@ -281,7 +301,12 @@ $mRec.Add_Click({
   if (-not (Ensure-PresentMon)) { return }
   $cmd = Join-Path $dir 'grabar.cmd'
   $ex = ($blocked + @($cfg.ignore) | % { '--exclude ' + ($_ -replace '\.exe$','') + '.exe' }) -join ' '
-  "@echo off`r`ndel `"$Csv`" >nul 2>&1`r`n`"$dir\PresentMon.exe`" --stop_existing_session $ex --output_stdout --no_console_stats --v1_metrics > `"$Csv`" 2> `"$dir\presentmon-err.txt`"" | Set-Content $cmd -Encoding ASCII
+  # graba en trozos de 5 minutos (frames-N.csv) para que el disco no crezca; los trozos viejos los borra StutterHunter
+  $lines = @('@echo off', 'setlocal enabledelayedexpansion',
+    "del `"$dir\frames-*.csv`" `"$dir\frametimes.csv`" >nul 2>&1", "del `"$dir\presentmon-err.txt`" >nul 2>&1", 'set N=100000', ':loop', 'set /a N+=1',
+    "`"$dir\PresentMon.exe`" --stop_existing_session $ex --output_stdout --no_console_stats --v1_metrics --timed 300 --terminate_after_timed > `"$dir\frames-!N!.csv`" 2>> `"$dir\presentmon-err.txt`"",
+    'goto loop')
+  $lines -join "`r`n" | Set-Content $cmd -Encoding ASCII
   Start-Process cmd -Verb RunAs -WindowStyle Minimized -ArgumentList '/c',"`"$cmd`""
   $tray.ShowBalloonTip(4000,'StutterHunter','Acepta el aviso de Windows para empezar a medir los fotogramas.','Info')
 })
@@ -360,7 +385,7 @@ $timer.Add_Tick({
     if ($sw.ElapsedMilliseconds -gt 400) { Log "(ciclo lento: $($sw.ElapsedMilliseconds) ms)" }
   } catch { Log "error interno: $_" }
 })
-Log "INICIO v3 (deteccion automatica de juego). CSV: $Csv. Router: $gw"
+Log "INICIO (deteccion automatica de juego). Fotogramas: $(if ($chunks) { "trozos frames-*.csv" } else { $Csv }). Router: $gw"
 $tray.ShowBalloonTip(4000,'StutterHunter activo','Detecto solo el juego que abras. Clic derecho en el icono > Grabar fotogramas para medir FPS.','Info')
 if ($cfg.overlay) { Set-Overlay $true }
 $timer.Start()

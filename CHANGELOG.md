@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+- Los fotogramas se graban en trozos de 5 min y los leídos se borran solos: el disco ya no crece.
+- README: dónde iniciar el programa y cómo hacer que arranque con Windows.
+
 ## 0.3.1
 - Corrige el bloqueo del icono y el menu (cursor con la ruedita azul): las consultas a Windows, que tardaban ~1,5 s por ciclo, ahora corren en un hilo aparte.
 - Se registra en el log si un ciclo tarda mas de 400 ms.
