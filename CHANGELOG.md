@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+- Overlay opcional de FPS y frametime sobre el juego (menú o `"overlay": true`).
+- `Install.ps1`: instalación por usuario con acceso directo en el menú Inicio y desinstalación.
+- Una sola copia a la vez (mutex).
+- Capturas en el README; prueba de simulación más fiable (`tests/FakeGame.ps1` fuerza el foco).
+
 ## 0.2.0
 - Nombre nuevo: **StutterHunter**.
 - Informe HTML al cerrar el juego, con gráfica, causas frecuentes y comparación con sesiones anteriores (`historial.csv`).

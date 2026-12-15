@@ -7,9 +7,10 @@ New-Item -ItemType Directory $tmp | Out-Null
 Copy-Item (Join-Path $root 'StutterHunter.ps1') $tmp
 $script = Join-Path $tmp 'StutterHunter.ps1'; $csv = Join-Path $tmp 'fake.csv'
 'Application,ProcessID,SwapChainAddress,Runtime,SyncInterval,PresentFlags,Dropped,TimeInSeconds,msInPresentAPI,msBetweenPresents' | Set-Content $csv
+'{"overlay":true,"stutterMs":40,"sound":false,"ignore":[]}' | Set-Content (Join-Path $tmp 'config.json')   # activa tambien el overlay
 Copy-Item "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" (Join-Path $tmp 'TestGame.exe')
 $hunter = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-STA','-File',$script,'-Csv',$csv
-$form = '-NoProfile','-STA','-Command','Add-Type -AssemblyName System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.FormBorderStyle="None"; $f.WindowState="Maximized"; $f.TopMost=$true; $f.BackColor="Black"; $f.Add_Shown({$f.Activate()}); $x=New-Object Windows.Forms.Timer; $x.Interval=22000; $x.Add_Tick({$f.Close()}); $x.Start(); [Windows.Forms.Application]::Run($f)'
+$form = '-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'FakeGame.ps1'),'-Seconds','22'
 $game = Start-Process (Join-Path $tmp 'TestGame.exe') -PassThru -ArgumentList $form
 $fs = [IO.File]::Open($csv,'Append','Write','ReadWrite'); $w = New-Object IO.StreamWriter $fs; $w.AutoFlush = $true
 $i = 0; $spike = (Get-Date).AddSeconds(12); $done = $false; $end = (Get-Date).AddSeconds(20)
@@ -22,6 +23,7 @@ $ok = @{
   'detecta el juego'  = $log -match 'Juego detectado: TestGame'
   'avisa del tiron'   = $log -match 'Tiron de 130 ms'
   'genera el informe' = [bool](Get-ChildItem $tmp -Filter 'informe-TestGame-*.html')
+  'sin errores internos' = ($log -notmatch 'error interno|error en informe')
 }
 $ok.GetEnumerator() | % { '{0,-20} {1}' -f $_.Key, $(if ($_.Value) { 'OK' } else { 'FALLO' }) }
 if (-not $env:STUTTERHUNTER_KEEP) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue } else { Write-Host "Archivos en $tmp" }

@@ -6,13 +6,19 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBas
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $cfgPath = Join-Path $dir 'config.json'
 $logPath = Join-Path $dir ('registro-' + (Get-Date -f 'yyyy-MM-dd') + '.log')
-if (-not $Csv) { $Csv = Join-Path $dir 'frametimes.csv' }
+# una sola copia a la vez (se omite en modo prueba con -Csv)
+if (-not $Csv) {
+  $mutex = New-Object Threading.Mutex($false,'Local\StutterHunter')
+  if (-not $mutex.WaitOne(0)) { exit }
+  $Csv = Join-Path $dir 'frametimes.csv'
+}
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{ ignore = @() } }
 if (-not $cfg.PSObject.Properties['ignore']) { $cfg | Add-Member -NotePropertyName ignore -NotePropertyValue @() }
 # ajustes (editables en config.json): stutterMs = ms minimos para considerar tiron; sound = sonido al avisar
 if (-not $cfg.PSObject.Properties['stutterMs']) { $cfg | Add-Member -NotePropertyName stutterMs -NotePropertyValue 40 }
 if (-not $cfg.PSObject.Properties['sound']) { $cfg | Add-Member -NotePropertyName sound -NotePropertyValue $false }
+if (-not $cfg.PSObject.Properties['overlay']) { $cfg | Add-Member -NotePropertyName overlay -NotePropertyValue $false }
 
 # ---- deteccion automatica del juego: el programa en primer plano que dibuja fotogramas o esta a pantalla completa ----
 Add-Type @"
@@ -21,6 +27,8 @@ public class FG{
  [DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
  [DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll")]public static extern int GetWindowLong(IntPtr h,int i);
+ [DllImport("user32.dll")]public static extern int SetWindowLong(IntPtr h,int i,int v);
  [StructLayout(LayoutKind.Sequential)]public struct RECT{public int L,T,R,B;}
 }
 "@
@@ -224,6 +232,7 @@ $mGame = $menu.Items.Add('Ignorar un programa (no es un juego)...')
 $mLog = $menu.Items.Add('Ver registro de hoy')
 $mRep = $menu.Items.Add('Ver ultimo informe')
 $mCfg = $menu.Items.Add('Abrir configuracion (config.json)')
+$mOv = $menu.Items.Add('Overlay de FPS sobre el juego'); $mOv.CheckOnClick = $true; $mOv.Checked = [bool]$cfg.overlay
 $mAuto = $menu.Items.Add('Arrancar con Windows'); $mAuto.CheckOnClick = $true
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $mAuto.Checked = [bool](Get-ItemProperty $runKey -Name StutterHunter -ErrorAction SilentlyContinue)
@@ -261,6 +270,34 @@ $mRep.Add_Click({
   if ($r) { Start-Process $r } else { $tray.ShowBalloonTip(3000,'StutterHunter','Aun no hay informes: se crean al cerrar un juego.','Info') }
 })
 $mCfg.Add_Click({ Save-Cfg; Start-Process notepad $cfgPath })
+
+# ---------- overlay opcional: ventanita encima del juego (solo funciona con juegos en ventana o sin bordes) ----------
+$ov = $null
+function Set-Overlay($on) {
+  if ($on -and -not $script:ov) {
+    $f = New-Object Windows.Forms.Form
+    $f.FormBorderStyle = 'None'; $f.TopMost = $true; $f.ShowInTaskbar = $false; $f.StartPosition = 'Manual'
+    $f.Location = New-Object Drawing.Point(20,20); $f.Size = New-Object Drawing.Size(240,96)
+    $f.BackColor = [Drawing.Color]::Black; $f.Opacity = 0.72
+    $f.Add_Shown({ $s = [FG]::GetWindowLong($this.Handle,-20); [void][FG]::SetWindowLong($this.Handle,-20,($s -bor 0x80000 -bor 0x20 -bor 0x80)) })  # el raton la atraviesa
+    $dbl = [Windows.Forms.Control].GetProperty('DoubleBuffered',[Reflection.BindingFlags]'Instance,NonPublic')
+    $p = New-Object Windows.Forms.Panel; $p.Dock = 'Fill'; $dbl.SetValue($p,$true); $f.Controls.Add($p)
+    $script:ovBig = New-Object Drawing.Font('Consolas',15,[Drawing.FontStyle]::Bold); $script:ovSm = New-Object Drawing.Font('Consolas',9)
+    $p.Add_Paint({
+      $g = $_.Graphics; $n = $script:frames.Count; if ($n -lt 10) { return }
+      $last = $script:frames.ToArray(); $avg = ($last | Measure-Object -Average).Average; $worst = ($last | Measure-Object -Maximum).Maximum
+      $col = if ($worst -ge 50) { [Drawing.Brushes]::Red } elseif ($worst -ge 25) { [Drawing.Brushes]::Orange } else { [Drawing.Brushes]::LimeGreen }
+      $g.DrawString(('{0:N0} FPS' -f (1000/$avg)),$script:ovBig,$col,4,0)
+      $g.DrawString(('peor {0:N0} ms' -f $worst),$script:ovSm,[Drawing.Brushes]::White,6,26)
+      $bw = 230.0/60
+      for ($i=0; $i -lt $n; $i++) { $v = [Math]::Min($last[$i],50.0); $bh = [int]($v/50.0*48)
+        $br = if ($last[$i] -ge 50) { [Drawing.Brushes]::Red } elseif ($last[$i] -ge 25) { [Drawing.Brushes]::Orange } else { [Drawing.Brushes]::DeepSkyBlue }
+        $g.FillRectangle($br,[single](5+$i*$bw),[single](92-$bh),[single][Math]::Max($bw-0.5,1),[single]$bh) }
+    })
+    $script:ov = $f; $script:ovPanel = $p
+  } elseif (-not $on -and $script:ov) { $script:ov.Close(); $script:ov = $null }
+}
+$mOv.Add_Click({ $cfg.overlay = $mOv.Checked; Save-Cfg; Set-Overlay $mOv.Checked })
 $mAuto.Add_Click({
   if ($mAuto.Checked) { Set-ItemProperty $runKey -Name StutterHunter -Value "powershell -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$dir\StutterHunter.ps1`""; Log 'arranque con Windows: activado' }
   else { Remove-ItemProperty $runKey -Name StutterHunter -ErrorAction SilentlyContinue; Log 'arranque con Windows: desactivado' }
@@ -291,10 +328,14 @@ $timer.Add_Tick({
     }
     $fps = if ($frames.Count -gt 5) { [int](1000/(($frames | Measure-Object -Average).Average)) } else { 0 }
     $tray.Text = ("StutterHunter: {0} FPS, {1} tirones" -f $fps, $script:stutters)
+    if ($script:ov) { $show = [bool]$script:curGame -and $script:frames.Count -gt 5
+      if ($show -and -not $script:ov.Visible) { $script:ov.Show() } elseif (-not $show -and $script:ov.Visible) { $script:ov.Hide() }
+      if ($show) { $script:ovPanel.Invalidate() } }
   } catch { Log "error interno: $_" }
 })
 Log "INICIO v3 (deteccion automatica de juego). CSV: $Csv. Router: $gw"
 $tray.ShowBalloonTip(4000,'StutterHunter activo','Detecto solo el juego que abras. Clic derecho en el icono > Grabar fotogramas para medir FPS.','Info')
+if ($cfg.overlay) { Set-Overlay $true }
 $timer.Start()
 [Windows.Forms.Application]::Run()
 $tray.Dispose()
