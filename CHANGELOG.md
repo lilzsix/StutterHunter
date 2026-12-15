@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+- Corrige el bloqueo del icono y el menu (cursor con la ruedita azul): las consultas a Windows, que tardaban ~1,5 s por ciclo, ahora corren en un hilo aparte.
+- Se registra en el log si un ciclo tarda mas de 400 ms.
+
 ## 0.3.0
 - Overlay opcional de FPS y frametime sobre el juego (menú o `"overlay": true`).
 - `Install.ps1`: instalación por usuario con acceso directo en el menú Inicio y desinstalación.

@@ -121,38 +121,63 @@ function PingRead($k) {
   else { $pingMs[$k] = [int]$t.Result.RoundtripTime; $pingLoss[$k] = [Math]::Max(0,$pingLoss[$k]-34) }
 }
 
+# Las consultas a Windows (WMI) tardan ~1,5 s en total: se hacen en un hilo aparte para no bloquear nunca
+# el icono, el menu ni el overlay. El hilo principal solo recoge la ultima muestra.
+$shared = [hashtable]::Synchronized(@{ game = ''; snap = $null; stop = $false; nvidia = $hasNvidia })
+$sampler = [powershell]::Create(); $samplerRs = [runspacefactory]::CreateRunspace(); $samplerRs.ApartmentState = 'MTA'; $samplerRs.Open()
+$sampler.Runspace = $samplerRs
+[void]$sampler.AddScript({
+  param($sh)
+  $gpu = @{ util=0; clk=0; temp=0; thr=0; vram=0 }; $n = 0
+  while (-not $sh.stop) {
+    try {
+      $n++; $game = $sh.game
+      $cores = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor
+      $tot = $cores | ? Name -eq '_Total'
+      $maxCore = ($cores | ? Name -ne '_Total' | measure PercentProcessorTime -Maximum).Maximum
+      $perf = 100; try { $perf = (Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'").PercentProcessorPerformance } catch {}
+      $os = Get-CimInstance Win32_OperatingSystem
+      $mem = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
+      $disk = Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
+      $procs = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process
+      $gp = if ($game) { $procs | ? { $_.Name -like "$game*" } | select -First 1 } else { $null }
+      $o = $procs | ? { $_.Name -notin '_Total','Idle' -and ((-not $game) -or $_.Name -notlike "$game*") } | sort PercentProcessorTime -Desc | select -First 1
+      if ($n % 2 -eq 0 -and $sh.nvidia) {
+        $g = (& nvidia-smi --query-gpu=utilization.gpu,clocks.gr,temperature.gpu,clocks_throttle_reasons.active,memory.used,memory.total --format=csv,noheader,nounits 2>$null) -replace ' ',''
+        $c = $g -split ','
+        if ($c.Count -ge 6) { $gpu.util=[int]$c[0]; $gpu.clk=[int]$c[1]; $gpu.temp=[int]$c[2]
+          $gpu.thr=[Convert]::ToInt32($c[3].Replace('0x',''),16); $gpu.vram=[int](100*[double]$c[4]/[double]$c[5]) }
+      } elseif ($n % 2 -eq 0) {
+        # AMD / Intel: solo uso de GPU, via contadores de Windows (sin temperatura ni VRAM)
+        try { $e = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop | ? Name -like '*engtype_3D*'
+          $gpu.util = [int][Math]::Min(100,($e | measure UtilizationPercentage -Sum).Sum) } catch {}
+      }
+      $sh.snap = @{ stamp=[datetime]::Now.Ticks; forGame=$game; gameRunning=[bool]$gp
+        cpu=$tot.PercentProcessorTime; core=$maxCore; perf=$perf; dpc=$tot.PercentDPCTime; intr=$tot.PercentInterruptTime
+        ram=[int]($os.FreePhysicalMemory/1024); pages=$mem.PagesPersec; diskQ=$disk.CurrentDiskQueueLength
+        gpu=$gpu.util; gpuClk=$gpu.clk; temp=$gpu.temp; thr=$gpu.thr; vram=$gpu.vram
+        top=$o.Name; topCpu=($o.PercentProcessorTime/[Environment]::ProcessorCount); gameCpu=$gp.PercentProcessorTime }
+    } catch { }
+    Start-Sleep -Milliseconds 400
+  }
+}).AddArgument($shared)
+$samplerHandle = $sampler.BeginInvoke()
+$lastStamp = 0L
+
+# Recoge la ultima muestra del hilo de fondo (instantaneo) y le anade el ping.
 function Sample {
-  $game = $script:curGame -replace '\.exe$',''
-  $cores = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor
-  $tot = $cores | ? Name -eq '_Total'
-  $maxCore = ($cores | ? Name -ne '_Total' | measure PercentProcessorTime -Maximum).Maximum
-  $perf = 100; try { $perf = (Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'").PercentProcessorPerformance } catch {}
-  $os = Get-CimInstance Win32_OperatingSystem
-  $mem = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
-  $disk = Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
-  $procs = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process
-  $gp = if ($game) { $procs | ? { $_.Name -like "$game*" } | select -First 1 } else { $null }
-  $script:gameRunning = [bool]$gp
-  if ($game -and -not $gp) { Log "Juego cerrado: $game"; EndSession; $script:curGame = ''; $script:frames.Clear() }
-  $o = $procs | ? { $_.Name -notin '_Total','Idle' -and ((-not $game) -or $_.Name -notlike "$game*") } | sort PercentProcessorTime -Desc | select -First 1
-  if ($script:tick % 2 -eq 0 -and -not $hasNvidia) {
-    # AMD / Intel: solo uso de GPU, via contadores de Windows (sin temperatura ni VRAM)
-    try { $e = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop | ? Name -like '*engtype_3D*'
-      $gpuCache.util = [int][Math]::Min(100,($e | measure UtilizationPercentage -Sum).Sum) } catch {}
-  }
-  if ($script:tick % 2 -eq 0 -and $hasNvidia) {
-    $g = (& nvidia-smi --query-gpu=utilization.gpu,clocks.gr,temperature.gpu,clocks_throttle_reasons.active,memory.used,memory.total --format=csv,noheader,nounits 2>$null) -replace ' ',''
-    $c = $g -split ','
-    if ($c.Count -ge 6) { $gpuCache.util=[int]$c[0]; $gpuCache.clk=[int]$c[1]; $gpuCache.temp=[int]$c[2]
-      $gpuCache.thr=[Convert]::ToInt32($c[3].Replace('0x',''),16); $gpuCache.vram=[int](100*[double]$c[4]/[double]$c[5]) }
-  }
+  $script:shared.game = $script:curGame -replace '\.exe$',''
   if ($script:tick % 3 -eq 0) { PingStart 'internet' '1.1.1.1'; PingStart 'router' $gw }
   PingRead 'internet'; PingRead 'router'
-  $snap = @{ cpu=$tot.PercentProcessorTime; core=$maxCore; perf=$perf; dpc=$tot.PercentDPCTime; intr=$tot.PercentInterruptTime
-    ram=[int]($os.FreePhysicalMemory/1024); pages=$mem.PagesPersec; diskQ=$disk.CurrentDiskQueueLength
-    gpu=$gpuCache.util; gpuClk=$gpuCache.clk; temp=$gpuCache.temp; thr=$gpuCache.thr; vram=$gpuCache.vram
-    ping=$pingMs.internet; rping=$pingMs.router; loss=$pingLoss.internet; rloss=$pingLoss.router
-    top=$o.Name; topCpu=($o.PercentProcessorTime/[Environment]::ProcessorCount); gameCpu=$gp.PercentProcessorTime }
+  $s = $shared.snap
+  if (-not $s -or $s.stamp -eq $script:lastStamp) { return }
+  $script:lastStamp = $s.stamp
+  $snap = $s.Clone()
+  $snap.ping = $pingMs.internet; $snap.rping = $pingMs.router; $snap.loss = $pingLoss.internet; $snap.rloss = $pingLoss.router
+  if ($snap.forGame -and ($snap.forGame -eq ($script:curGame -replace '\.exe$',''))) {
+    $script:gameRunning = $snap.gameRunning
+    if (-not $snap.gameRunning) { Log "Juego cerrado: $($script:curGame)"; EndSession; $script:curGame = ''; $script:frames.Clear() }
+  } elseif (-not $script:curGame) { $script:gameRunning = $false }
   $hist.Add($snap); if ($hist.Count -gt 3) { $hist.RemoveAt(0) }
 }
 
@@ -303,7 +328,7 @@ $mAuto.Add_Click({
   else { Remove-ItemProperty $runKey -Name StutterHunter -ErrorAction SilentlyContinue; Log 'arranque con Windows: desactivado' }
 })
 $mExit.Add_Click({
-  EndSession
+  EndSession; $shared.stop = $true
   Log "FIN: fotogramas $totalFrames, tirones detectados: $stutters"
   $tray.Visible = $false; [Windows.Forms.Application]::Exit()
 })
@@ -311,6 +336,7 @@ $mExit.Add_Click({
 $timer = New-Object Windows.Forms.Timer; $timer.Interval = 1500
 $timer.Add_Tick({
   try {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
     $script:tick++; DetectGame; Sample; ReadFrames
     if (SystemAlert) { $script:pending += [pscustomobject]@{ ms=0; causa=(Causas) } }
     $since = ((Get-Date)-$script:lastAlert).TotalSeconds
@@ -331,6 +357,7 @@ $timer.Add_Tick({
     if ($script:ov) { $show = [bool]$script:curGame -and $script:frames.Count -gt 5
       if ($show -and -not $script:ov.Visible) { $script:ov.Show() } elseif (-not $show -and $script:ov.Visible) { $script:ov.Hide() }
       if ($show) { $script:ovPanel.Invalidate() } }
+    if ($sw.ElapsedMilliseconds -gt 400) { Log "(ciclo lento: $($sw.ElapsedMilliseconds) ms)" }
   } catch { Log "error interno: $_" }
 })
 Log "INICIO v3 (deteccion automatica de juego). CSV: $Csv. Router: $gw"
