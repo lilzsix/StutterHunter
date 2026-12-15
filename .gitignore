@@ -6,3 +6,5 @@ presentmon-err.txt
 grabar.cmd
 PresentMon.exe
 *.csv
+historial.csv
+informe-*.html

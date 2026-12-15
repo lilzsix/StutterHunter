@@ -1,4 +1,4 @@
-﻿# StutterWatch - detects stutter in whatever game you launch and tells you the likely cause.
+﻿# StutterHunter - detects stutter in whatever game you launch and tells you the likely cause.
 # Tray icon. Right click: record frames (asks for admin), ignore a program, open log, exit.
 # MIT License. Frame capture uses Intel's PresentMon (downloaded on demand, never bundled).
 param([string]$Csv = '')
@@ -10,6 +10,9 @@ if (-not $Csv) { $Csv = Join-Path $dir 'frametimes.csv' }
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{ ignore = @() } }
 if (-not $cfg.PSObject.Properties['ignore']) { $cfg | Add-Member -NotePropertyName ignore -NotePropertyValue @() }
+# ajustes (editables en config.json): stutterMs = ms minimos para considerar tiron; sound = sonido al avisar
+if (-not $cfg.PSObject.Properties['stutterMs']) { $cfg | Add-Member -NotePropertyName stutterMs -NotePropertyValue 40 }
+if (-not $cfg.PSObject.Properties['sound']) { $cfg | Add-Member -NotePropertyName sound -NotePropertyValue $false }
 
 # ---- deteccion automatica del juego: el programa en primer plano que dibuja fotogramas o esta a pantalla completa ----
 Add-Type @"
@@ -36,7 +39,7 @@ function DetectGame {
     $full = ($r.L -le $b.Left+1 -and $r.T -le $b.Top+1 -and $r.R -ge $b.Right-1 -and $r.B -ge $b.Bottom-1)
     if ($drawing -or $full) { $new = $name }
   }
-  if ($new -and $new -ne $script:curGame) { Log "Juego detectado: $new"; $script:frames.Clear(); $script:hist.Clear() }
+  if ($new -and $new -ne $script:curGame) { Log "Juego detectado: $new"; $script:frames.Clear(); $script:hist.Clear(); StartSession $new }
   if (-not $new -and $script:curGame -and $name -and (IsBlocked $name)) { return }   # alt-tab a una app: mantiene el juego
   $script:curGame = if ($new) { $new } else { $script:curGame }
 }
@@ -53,6 +56,54 @@ $pings = @{ internet = (New-Object Net.NetworkInformation.Ping); router = (New-O
 $gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | sort RouteMetric | select -First 1).NextHop
 $pingTasks = @{}; $pingMs = @{ internet = 0; router = 0 }; $pingLoss = @{ internet = 0; router = 0 }
 $gameRunning = $false
+$hasNvidia = [bool](Get-Command nvidia-smi -ErrorAction SilentlyContinue)
+
+# ---------- sesion de juego (para el informe) ----------
+$sGame = ''; $sStart = $null
+$sFrames = New-Object 'System.Collections.Generic.List[double]'
+$sEvents = New-Object 'System.Collections.Generic.List[object]'
+$sCauses = @{}
+$histPath = Join-Path $dir 'historial.csv'
+function StartSession($g) { EndSession; $script:sGame = $g; $script:sStart = Get-Date; $script:sFrames.Clear(); $script:sEvents.Clear(); $script:sCauses = @{} }
+function EndSession {
+  if (-not $script:sGame) { return }
+  $g = $script:sGame; $script:sGame = ''
+  if ($script:sFrames.Count -lt 300 -and $script:sEvents.Count -eq 0) { return }
+  try { $p = Write-Report $g; Log "Informe guardado: $p"; $script:lastReport = $p
+    $tray.ShowBalloonTip(5000,'StutterHunter',"Informe de $g listo. Clic derecho > Ver ultimo informe.",'Info') } catch { Log "error en informe: $_" }
+}
+function Write-Report($g) {
+  $f = @($sFrames); $n = $f.Count; $mins = [Math]::Round(((Get-Date)-$sStart).TotalMinutes,1)
+  $avgFps = 0; $low1 = 0; $worst = 0
+  if ($n -gt 0) { $avgFps = [Math]::Round(1000/(($f | Measure-Object -Average).Average),1)
+    $sorted = $f | Sort-Object -Descending; $worst = [Math]::Round($sorted[0],0)
+    $k = [Math]::Max(1,[int]($n*0.01)); $low1 = [Math]::Round(1000/(($sorted | Select -First $k | Measure-Object -Average).Average),1) }
+  $stamp = Get-Date -f 'yyyy-MM-dd HH:mm'
+  if (-not (Test-Path $histPath)) { 'fecha,juego,fps_medios,low1,peor_ms,tirones,minutos' | Set-Content $histPath -Encoding UTF8 }
+  $prev = @(Import-Csv $histPath | ? { $_.juego -eq $g } | select -Last 5)
+  "$stamp,$g,$avgFps,$low1,$worst,$($sEvents.Count),$mins" | Add-Content $histPath -Encoding UTF8
+  # grafica: maximo por tramo, hasta 600 puntos
+  $pts = ''; if ($n -gt 1) { $step = [Math]::Max(1,[int][Math]::Ceiling($n/600.0)); $i = 0
+    for ($s = 0; $s -lt $n; $s += $step) { $m = ($f[$s..([Math]::Min($s+$step-1,$n-1))] | Measure-Object -Maximum).Maximum
+      $x = [Math]::Round(10+780*$s/$n,1); $y = [Math]::Round(190-170*[Math]::Min($m,100)/100,1); $pts += "$x,$y " } }
+  $rowsPrev = ($prev | % { "<tr><td>$($_.fecha)</td><td>$($_.fps_medios)</td><td>$($_.low1)</td><td>$($_.tirones)</td></tr>" }) -join ''
+  $ev = ($sEvents | select -Last 100 | % { "<tr><td>$($_.t.ToString('HH:mm:ss'))</td><td>$([int]$_.ms) ms</td><td>$([Net.WebUtility]::HtmlEncode($_.causa))</td></tr>" }) -join ''
+  $ca = ($sCauses.GetEnumerator() | sort Value -Desc | select -First 8 | % { "<tr><td>$([Net.WebUtility]::HtmlEncode($_.Key))</td><td>$($_.Value)</td></tr>" }) -join ''
+  $html = @"
+<!doctype html><meta charset="utf-8"><title>StutterHunter - $g</title>
+<style>body{font-family:Segoe UI,sans-serif;background:#12151c;color:#e6e9ef;max-width:860px;margin:30px auto;padding:0 16px}h1{margin-bottom:0}.s{display:flex;gap:12px;margin:18px 0}.c{background:#1c212c;border-radius:10px;padding:12px 18px;flex:1}.c b{font-size:26px;display:block}table{width:100%;border-collapse:collapse;margin:8px 0 22px}td,th{padding:6px 8px;border-bottom:1px solid #2a3040;text-align:left}svg{background:#1c212c;border-radius:10px;width:100%}</style>
+<h1>$g</h1><div>$stamp &middot; $mins min &middot; $n fotogramas</div>
+<div class="s"><div class="c"><b>$avgFps</b>FPS medios</div><div class="c"><b>$low1</b>1% low</div><div class="c"><b>$worst ms</b>peor fotograma</div><div class="c"><b>$($sEvents.Count)</b>tirones</div></div>
+<h3>Frametime (ms, maximo por tramo; linea roja = 50 ms)</h3>
+<svg viewBox="0 0 800 200"><line x1="10" x2="790" y1="105" y2="105" stroke="#e5484d" stroke-dasharray="4"/><polyline fill="none" stroke="#4fb3ff" stroke-width="1.2" points="$pts"/></svg>
+<h3>Causas mas frecuentes</h3><table>$ca</table>
+<h3>Tirones</h3><table><tr><th>Hora</th><th>Duracion</th><th>Causa probable</th></tr>$ev</table>
+<h3>Ultimas sesiones de este juego</h3><table><tr><th>Fecha</th><th>FPS medios</th><th>1% low</th><th>Tirones</th></tr>$rowsPrev</table>
+"@
+  $out = Join-Path $dir ("informe-{0}-{1}.html" -f ($g -replace '[^\w\-]','_'), (Get-Date -f 'yyyyMMdd-HHmm'))
+  $html | Set-Content $out -Encoding UTF8; $out
+}
+$lastReport = ''
 
 function PingStart($k,$addr) { if ($addr -and (-not $pingTasks[$k])) { $pingTasks[$k] = $pings[$k].SendPingAsync($addr,800) } }
 function PingRead($k) {
@@ -74,9 +125,14 @@ function Sample {
   $procs = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process
   $gp = if ($game) { $procs | ? { $_.Name -like "$game*" } | select -First 1 } else { $null }
   $script:gameRunning = [bool]$gp
-  if ($game -and -not $gp) { Log "Juego cerrado: $game"; $script:curGame = ''; $script:frames.Clear() }
+  if ($game -and -not $gp) { Log "Juego cerrado: $game"; EndSession; $script:curGame = ''; $script:frames.Clear() }
   $o = $procs | ? { $_.Name -notin '_Total','Idle' -and ((-not $game) -or $_.Name -notlike "$game*") } | sort PercentProcessorTime -Desc | select -First 1
-  if ($script:tick % 2 -eq 0) {
+  if ($script:tick % 2 -eq 0 -and -not $hasNvidia) {
+    # AMD / Intel: solo uso de GPU, via contadores de Windows (sin temperatura ni VRAM)
+    try { $e = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop | ? Name -like '*engtype_3D*'
+      $gpuCache.util = [int][Math]::Min(100,($e | measure UtilizationPercentage -Sum).Sum) } catch {}
+  }
+  if ($script:tick % 2 -eq 0 -and $hasNvidia) {
     $g = (& nvidia-smi --query-gpu=utilization.gpu,clocks.gr,temperature.gpu,clocks_throttle_reasons.active,memory.used,memory.total --format=csv,noheader,nounits 2>$null) -replace ' ',''
     $c = $g -split ','
     if ($c.Count -ge 6) { $gpuCache.util=[int]$c[0]; $gpuCache.clk=[int]$c[1]; $gpuCache.temp=[int]$c[2]
@@ -110,7 +166,13 @@ function Causas {
   if ((Peak 'cpu') -ge 90) { $c += "CPU al limite ($(Peak 'cpu')%)" }
   elseif ((Peak 'core') -ge 92) { $c += "un nucleo de CPU saturado ($(Peak 'core')%): el juego esta limitado por un solo hilo" }
   if ((Low 'perf') -lt 60 -and (Peak 'cpu') -ge 40) { $c += "la CPU baja su frecuencia ($(Low 'perf')% del reloj base): ahorro de energia o calor" }
-  if ((Peak 'topCpu') -ge 15) { $c += "otro programa gasta CPU: $($last.top) ($([int](Peak 'topCpu'))%)" }
+  if ((Peak 'topCpu') -ge 15) {
+    $who = switch -Wildcard ($last.top) {
+      'MsMpEng*' { 'el antivirus (Windows Defender) esta escaneando' }
+      'TiWorker*' { 'Windows Update esta instalando algo' } 'TrustedInstaller*' { 'Windows Update esta instalando algo' }
+      'SearchIndexer*' { 'el indexado de busqueda de Windows' }
+      default { "otro programa gasta CPU: $($last.top)" } }
+    $c += "$who ($([int](Peak 'topCpu'))%)" }
   if ((Peak 'ping') -ge 150 -or (Peak 'loss') -ge 30) {
     if ((Peak 'rping') -ge 100 -or (Peak 'rloss') -ge 30) { $c += "mala conexion con tu router (ping $(Peak 'rping') ms): wifi o cable" }
     else { $c += "ping alto a internet ($(Peak 'ping') ms, perdida $(Peak 'loss')%): problema de tu operador o del servidor" }
@@ -146,19 +208,25 @@ function ReadFrames {
     $script:lastSeen[$c[0].ToLower()] = Get-Date
     if ($c[0] -ine "$($script:curGame).exe") { continue }
     $ms = [double]::Parse($c[$script:iMs],$inv); $script:totalFrames++
+    if ($sFrames.Count -lt 500000) { $sFrames.Add($ms) }
     $avg = if ($frames.Count -gt 0) { ($frames | Measure-Object -Average).Average } else { 16 }
-    if ($ms -ge [Math]::Max(40, 4*$avg)) { $script:stutters++; $script:pending += [pscustomobject]@{ ms=$ms; causa=(Causas) } }
+    if ($ms -ge [Math]::Max([double]$cfg.stutterMs, 4*$avg)) { $script:stutters++; $script:pending += [pscustomobject]@{ ms=$ms; causa=(Causas) } }
     $frames.Add($ms); if ($frames.Count -gt 60) { $frames.RemoveAt(0) }
   }
 }
 
 # ---------- bandeja ----------
 $tray = New-Object Windows.Forms.NotifyIcon
-$tray.Icon = [Drawing.SystemIcons]::Shield; $tray.Visible = $true; $tray.Text = 'StutterWatch: vigilando'
+$tray.Icon = [Drawing.SystemIcons]::Shield; $tray.Visible = $true; $tray.Text = 'StutterHunter: vigilando'
 $menu = New-Object Windows.Forms.ContextMenuStrip
 $mRec = $menu.Items.Add('Grabar fotogramas (pide permiso de administrador)')
 $mGame = $menu.Items.Add('Ignorar un programa (no es un juego)...')
 $mLog = $menu.Items.Add('Ver registro de hoy')
+$mRep = $menu.Items.Add('Ver ultimo informe')
+$mCfg = $menu.Items.Add('Abrir configuracion (config.json)')
+$mAuto = $menu.Items.Add('Arrancar con Windows'); $mAuto.CheckOnClick = $true
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$mAuto.Checked = [bool](Get-ItemProperty $runKey -Name StutterHunter -ErrorAction SilentlyContinue)
 $mExit = $menu.Items.Add('Salir')
 $tray.ContextMenuStrip = $menu
 
@@ -167,11 +235,11 @@ $pmHash = '809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A'
 function Ensure-PresentMon {
   $exe = Join-Path $dir 'PresentMon.exe'
   if (Test-Path $exe) { return $true }
-  $ask = [Windows.Forms.MessageBox]::Show("StutterWatch necesita PresentMon (herramienta gratuita de Intel, ~1 MB) para medir los fotogramas.`n`nDescargar de:`n$pmUrl`n`n/ StutterWatch needs Intel's PresentMon to measure frames. Download it?",'StutterWatch','YesNo','Question')
+  $ask = [Windows.Forms.MessageBox]::Show("StutterHunter necesita PresentMon (herramienta gratuita de Intel, ~1 MB) para medir los fotogramas.`n`nDescargar de:`n$pmUrl`n`n/ StutterHunter needs Intel's PresentMon to measure frames. Download it?",'StutterHunter','YesNo','Question')
   if ($ask -ne 'Yes') { return $false }
   try {
     Invoke-WebRequest -Uri $pmUrl -OutFile $exe -UseBasicParsing
-    if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $pmHash) { Remove-Item $exe -Force; Log 'PresentMon: hash incorrecto, descarga descartada'; $tray.ShowBalloonTip(5000,'StutterWatch','La descarga no coincide con el archivo esperado y se ha descartado.','Error'); return $false }
+    if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $pmHash) { Remove-Item $exe -Force; Log 'PresentMon: hash incorrecto, descarga descartada'; $tray.ShowBalloonTip(5000,'StutterHunter','La descarga no coincide con el archivo esperado y se ha descartado.','Error'); return $false }
     Log 'PresentMon descargado y verificado'; return $true
   } catch { Log "PresentMon: fallo de descarga: $_"; return $false }
 }
@@ -181,14 +249,24 @@ $mRec.Add_Click({
   $ex = ($blocked + @($cfg.ignore) | % { '--exclude ' + ($_ -replace '\.exe$','') + '.exe' }) -join ' '
   "@echo off`r`ndel `"$Csv`" >nul 2>&1`r`n`"$dir\PresentMon.exe`" --stop_existing_session $ex --output_stdout --no_console_stats --v1_metrics > `"$Csv`" 2> `"$dir\presentmon-err.txt`"" | Set-Content $cmd -Encoding ASCII
   Start-Process cmd -Verb RunAs -WindowStyle Minimized -ArgumentList '/c',"`"$cmd`""
-  $tray.ShowBalloonTip(4000,'StutterWatch','Acepta el aviso de Windows para empezar a medir los fotogramas.','Info')
+  $tray.ShowBalloonTip(4000,'StutterHunter','Acepta el aviso de Windows para empezar a medir los fotogramas.','Info')
 })
 $mGame.Add_Click({
   $r = [Microsoft.VisualBasic.Interaction]::InputBox('Nombre del .exe que NO es un juego y debo ignorar (Administrador de tareas > Detalles):','Ignorar programa',$script:curGame)
   if ($r) { $cfg.ignore = @($cfg.ignore) + $r; Save-Cfg; Log "ignorando $r"; if ($script:curGame -ieq ($r -replace '\.exe$','')) { $script:curGame = '' } }
 })
 $mLog.Add_Click({ if (Test-Path $logPath) { Start-Process notepad $logPath } })
+$mRep.Add_Click({
+  $r = if ($script:lastReport) { $script:lastReport } else { (Get-ChildItem $dir -Filter 'informe-*.html' -ErrorAction SilentlyContinue | sort LastWriteTime -Desc | select -First 1).FullName }
+  if ($r) { Start-Process $r } else { $tray.ShowBalloonTip(3000,'StutterHunter','Aun no hay informes: se crean al cerrar un juego.','Info') }
+})
+$mCfg.Add_Click({ Save-Cfg; Start-Process notepad $cfgPath })
+$mAuto.Add_Click({
+  if ($mAuto.Checked) { Set-ItemProperty $runKey -Name StutterHunter -Value "powershell -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$dir\StutterHunter.ps1`""; Log 'arranque con Windows: activado' }
+  else { Remove-ItemProperty $runKey -Name StutterHunter -ErrorAction SilentlyContinue; Log 'arranque con Windows: desactivado' }
+})
 $mExit.Add_Click({
+  EndSession
   Log "FIN: fotogramas $totalFrames, tirones detectados: $stutters"
   $tray.Visible = $false; [Windows.Forms.Application]::Exit()
 })
@@ -203,17 +281,20 @@ $timer.Add_Tick({
       $worst = $script:pending | sort ms -Desc | select -First 1; $n = $script:pending.Count
       $t = if ($worst.ms -gt 0) { "Tiron de $([int]$worst.ms) ms ($n en total)" } else { 'Posible problema en el PC o la red' }
       Log "$t -> $($worst.causa)"
-      $tray.ShowBalloonTip(6000,"StutterWatch: $t",$worst.causa,'Warning')
+      if ($worst.ms -gt 0 -and $sGame) { $sEvents.Add(@{ t=(Get-Date); ms=$worst.ms; causa=$worst.causa })
+        foreach ($cz in ($worst.causa -split '; ')) { $k = ($cz -replace '\s*\(.*$','').Trim(); if ($k) { $sCauses[$k] = 1 + [int]$sCauses[$k] } } }
+      if ($cfg.sound) { [Media.SystemSounds]::Exclamation.Play() }
+      $tray.ShowBalloonTip(6000,"StutterHunter: $t",$worst.causa,'Warning')
       $script:pending = @(); $script:lastAlert = Get-Date
     } elseif ($script:pending.Count -gt 0) {
       Log ('(agrupado) ' + (($script:pending | % { if ($_.ms) { "$([int]$_.ms) ms" } else { 'sistema' } }) -join ', ')); $script:pending = @()
     }
     $fps = if ($frames.Count -gt 5) { [int](1000/(($frames | Measure-Object -Average).Average)) } else { 0 }
-    $tray.Text = ("StutterWatch: {0} FPS, {1} tirones" -f $fps, $script:stutters)
+    $tray.Text = ("StutterHunter: {0} FPS, {1} tirones" -f $fps, $script:stutters)
   } catch { Log "error interno: $_" }
 })
 Log "INICIO v3 (deteccion automatica de juego). CSV: $Csv. Router: $gw"
-$tray.ShowBalloonTip(4000,'StutterWatch activo','Detecto solo el juego que abras. Clic derecho en el icono > Grabar fotogramas para medir FPS.','Info')
+$tray.ShowBalloonTip(4000,'StutterHunter activo','Detecto solo el juego que abras. Clic derecho en el icono > Grabar fotogramas para medir FPS.','Info')
 $timer.Start()
 [Windows.Forms.Application]::Run()
 $tray.Dispose()
