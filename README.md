@@ -44,6 +44,8 @@ Instala en `%LOCALAPPDATA%\StutterHunter` y crea un acceso directo en el menú I
 
 Sin grabar fotogramas sigue vigilando PC y red, pero no ve el frametime.
 
+**Parar la grabación:** clic derecho → **Parar grabación de fotogramas** (acepta el aviso de Windows, porque PresentMon corre con administrador). Salir de StutterHunter no para PresentMon.
+
 ### ¿Dónde lo inicio? ¿Y que arranque con Windows?
 - **Manual:** busca **StutterHunter** en el menú Inicio (o `Iniciar StutterHunter.bat` si no lo instalaste).
 - **Automático:** clic derecho en el icono → **Arrancar con Windows** (se puede quitar igual). El programa se queda en la bandeja; la grabación de fotogramas sí hay que activarla en cada sesión del PC porque pide permiso de administrador.
@@ -52,7 +54,7 @@ Sin grabar fotogramas sigue vigilando PC y red, pero no ve el frametime.
 El programa instalado ocupa ~1 MB. Los fotogramas se graban en trozos de 5 minutos (`frames-N.csv`) y los ya leídos se borran solos, así que el disco no crece aunque juegues horas. Informes, historial y registros son de unos pocos KB.
 
 ### Menú del icono
-Grabar fotogramas · Ignorar un programa · Ver registro · Ver último informe · Abrir configuración · Overlay de FPS · Arrancar con Windows · Salir
+Grabar fotogramas · Parar grabación · Ignorar un programa · Ver registro · Ver último informe · Abrir configuración · Overlay de FPS · Arrancar con Windows · Salir
 
 ### Configuración (`config.json`)
 | Clave | Por defecto | Qué hace |
@@ -76,7 +78,7 @@ Todo se queda en tu PC. Lo único que sale a la red son los pings a tu router y 
 ```powershell
 powershell -STA -ExecutionPolicy Bypass -File tests\Test-Simulation.ps1
 ```
-`tests\Test-Recorder.ps1` prueba el grabador con un PresentMon falso (se detiene solo si falla 3 veces seguidas y graba trozos si funciona).
+`tests\Test-Recorder.ps1` prueba el grabador con un PresentMon falso (se detiene solo si falla 3 veces seguidas, graba trozos si funciona y se para con la señal de parada).
 
 `Test-Simulation.ps1` simula un juego a pantalla completa con un tirón y comprueba detección, aviso, informe, borrado de trozos viejos y que no haya errores internos (muestra una ventana negra ~25 s; no uses el PC mientras corre).
 

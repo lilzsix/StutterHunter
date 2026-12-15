@@ -273,6 +273,7 @@ $tray = New-Object Windows.Forms.NotifyIcon
 $tray.Icon = [Drawing.SystemIcons]::Shield; $tray.Visible = $true; $tray.Text = 'StutterHunter: vigilando'
 $menu = New-Object Windows.Forms.ContextMenuStrip
 $mRec = $menu.Items.Add('Grabar fotogramas (pide permiso de administrador)')
+$mStop = $menu.Items.Add('Parar grabacion de fotogramas')
 $mGame = $menu.Items.Add('Ignorar un programa (no es un juego)...')
 $mLog = $menu.Items.Add('Ver registro de hoy')
 $mRep = $menu.Items.Add('Ver ultimo informe')
@@ -308,6 +309,14 @@ $mRec.Add_Click({
   (Get-Content $tpl -Raw).Replace('__DIR__',$dir).Replace('__EXCLUDES__',$ex).Replace('__SECONDS__','300') | Set-Content $cmd -Encoding ASCII
   Start-Process cmd -Verb RunAs -WindowStyle Minimized -ArgumentList '/c',"`"$cmd`""
   $tray.ShowBalloonTip(4000,'StutterHunter','Acepta el aviso de Windows para empezar a medir los fotogramas.','Info')
+})
+$mStop.Add_Click({
+  if (-not (Get-Process PresentMon -ErrorAction SilentlyContinue)) { $tray.ShowBalloonTip(3000,'StutterHunter','No hay ninguna grabacion en marcha.','Info'); return }
+  New-Item (Join-Path $dir 'stop.flag') -ItemType File -Force | Out-Null      # el grabador no lanzara mas trozos
+  $ps1 = Join-Path $dir 'Parar-Grabacion.ps1'
+  if (Test-Path $ps1) { Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$ps1`"",'-Dir',"`"$dir`"" }
+  Log 'grabacion: parada solicitada'
+  $tray.ShowBalloonTip(5000,'StutterHunter','Acepta el aviso de Windows para cerrar PresentMon. Si lo cancelas, la grabacion termina sola en 5 min como mucho.','Info')
 })
 $mGame.Add_Click({
   $r = [Microsoft.VisualBasic.Interaction]::InputBox('Nombre del .exe que NO es un juego y debo ignorar (Administrador de tareas > Detalles):','Ignorar programa',$script:curGame)

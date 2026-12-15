@@ -20,9 +20,22 @@ New-Fake 'PresentMon.exe' 100 6                      # siempre falla (codigo 6, 
 $a = Run-Recorder 'falla'
 New-Fake 'PresentMon.exe' 1200 0                     # funciona: dura 1,2 s y sale bien
 $b = Run-Recorder 'funciona'
+# 3) parar: con stop.flag + Parar-Grabacion.ps1 el grabador termina y el PresentMon de la carpeta se cierra
+New-Fake 'PresentMon.exe' 60000 0                    # PresentMon "largo" (60 s)
+$cmd3 = Join-Path $tmp 'grabar.cmd'
+$tpl.Replace('__DIR__',$tmp).Replace('__EXCLUDES__','--exclude x.exe').Replace('__SECONDS__','60') | Set-Content $cmd3 -Encoding ASCII
+$p3 = Start-Process cmd -ArgumentList '/c',"`"$cmd3`"" -WindowStyle Hidden -PassThru
+Start-Sleep 3
+$vivoAntes = @(Get-CimInstance Win32_Process -Filter "Name='PresentMon.exe'" | ? { $_.ExecutablePath -like ("$tmp" + '*') }).Count
+New-Item (Join-Path $tmp 'stop.flag') -ItemType File -Force | Out-Null
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Parar-Grabacion.ps1') -Dir $tmp
+$fin3 = $p3.WaitForExit(10000)
+$vivoDespues = @(Get-CimInstance Win32_Process -Filter "Name='PresentMon.exe'" | ? { $_.ExecutablePath -like ("$tmp" + '*') }).Count
+if (-not $fin3) { Stop-Process -Id $p3.Id -Force }
 $ok = [ordered]@{
   'si falla, se detiene solo'          = $a.Terminado -and $a.Archivos -le 4
   'si funciona, graba varios trozos'   = (-not $b.Terminado) -and $b.Archivos -ge 3
+  'parar: cierra PresentMon y el bucle' = ($vivoAntes -eq 1) -and $fin3 -and ($vivoDespues -eq 0)
 }
 $ok.GetEnumerator() | % { '{0,-36} {1}' -f $_.Key, $(if ($_.Value) { 'OK' } else { 'FALLO' }) }
 "(falla: terminado=$($a.Terminado) archivos=$($a.Archivos); funciona: archivos=$($b.Archivos))"

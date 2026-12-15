@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.0
+- Nuevo botón **Parar grabación de fotogramas** en el menú (`Parar-Grabacion.ps1` + señal `stop.flag`).
+
 ## 0.3.3
 - Corrige un bucle del grabador: si PresentMon fallaba al arrancar se relanzaba sin parar creando miles de archivos vacíos. Ahora hay pausa entre trozos, se detiene tras 3 fallos seguidos y tiene un tope total (`grabar.template.cmd`).
 - Prueba nueva `tests/Test-Recorder.ps1`.
