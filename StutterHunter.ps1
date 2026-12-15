@@ -4,7 +4,7 @@
 param([string]$Csv = '', [switch]$Test)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$script:Version = '0.4.1'
+$script:Version = '0.5.0'
 $updBase = 'https://raw.githubusercontent.com/lilzsix/StutterHunter/main/'
 $cfgPath = Join-Path $dir 'config.json'
 $logPath = Join-Path $dir ('registro-' + (Get-Date -f 'yyyy-MM-dd') + '.log')
@@ -110,7 +110,7 @@ function Write-Report($g) {
       $x = [Math]::Round(10+780*$s/$n,1); $y = [Math]::Round(190-170*[Math]::Min($m,100)/100,1); $pts += "$x,$y " } }
   $rowsPrev = ($prev | % { "<tr><td>$($_.fecha)</td><td>$($_.fps_medios)</td><td>$($_.low1)</td><td>$($_.tirones)</td></tr>" }) -join ''
   $ev = ($sEvents | select -Last 100 | % { "<tr><td>$($_.t.ToString('HH:mm:ss'))</td><td>$([int]$_.ms) ms</td><td>$([Net.WebUtility]::HtmlEncode($_.causa))</td></tr>" }) -join ''
-  $ca = ($sCauses.GetEnumerator() | sort Value -Desc | select -First 8 | % { "<tr><td>$([Net.WebUtility]::HtmlEncode($_.Key))</td><td>$($_.Value)</td></tr>" }) -join ''
+  $ca = ($sCauses.GetEnumerator() | sort Value -Desc | select -First 8 | % { "<tr><td>$([Net.WebUtility]::HtmlEncode($_.Key))</td><td>$($_.Value)</td><td>$([Net.WebUtility]::HtmlEncode([string]$script:fixMap[$_.Key]))</td></tr>" }) -join ''
   $html = @"
 <!doctype html><meta charset="utf-8"><title>StutterHunter - $g</title>
 <style>body{font-family:Segoe UI,sans-serif;background:#12151c;color:#e6e9ef;max-width:860px;margin:30px auto;padding:0 16px}h1{margin-bottom:0}.s{display:flex;gap:12px;margin:18px 0}.c{background:#1c212c;border-radius:10px;padding:12px 18px;flex:1}.c b{font-size:26px;display:block}table{width:100%;border-collapse:collapse;margin:8px 0 22px}td,th{padding:6px 8px;border-bottom:1px solid #2a3040;text-align:left}svg{background:#1c212c;border-radius:10px;width:100%}</style>
@@ -118,7 +118,7 @@ function Write-Report($g) {
 <div class="s"><div class="c"><b>$avgFps</b>FPS medios</div><div class="c"><b>$low1</b>1% low</div><div class="c"><b>$worst ms</b>peor fotograma</div><div class="c"><b>$($sEvents.Count)</b>tirones</div></div>
 <h3>Frametime (ms, maximo por tramo; linea roja = 50 ms)</h3>
 <svg viewBox="0 0 800 200"><line x1="10" x2="790" y1="105" y2="105" stroke="#e5484d" stroke-dasharray="4"/><polyline fill="none" stroke="#4fb3ff" stroke-width="1.2" points="$pts"/></svg>
-<h3>Causas mas frecuentes</h3><table>$ca</table>
+<h3>Causas mas frecuentes y que hacer</h3><table><tr><th>Causa</th><th>Veces</th><th>Solucion</th></tr>$ca</table>
 <h3>Tirones</h3><table><tr><th>Hora</th><th>Duracion</th><th>Causa probable</th></tr>$ev</table>
 <h3>Ultimas sesiones de este juego</h3><table><tr><th>Fecha</th><th>FPS medios</th><th>1% low</th><th>Tirones</th></tr>$rowsPrev</table>
 "@
@@ -155,7 +155,7 @@ $sampler.Runspace = $samplerRs
       $disk = Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
       $procs = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process
       $gp = if ($game) { $procs | ? { $_.Name -like "$game*" } | select -First 1 } else { $null }
-      $o = $procs | ? { $_.Name -notin '_Total','Idle' -and ((-not $game) -or $_.Name -notlike "$game*") } | sort PercentProcessorTime -Desc | select -First 1
+      $o = $procs | ? { $_.Name -notin '_Total','Idle' -and $_.Name -notlike 'WmiPrvSE*' -and $_.Name -notlike 'powershell*' -and ((-not $game) -or $_.Name -notlike "$game*") } | sort PercentProcessorTime -Desc | select -First 1
       if ($n % 2 -eq 0 -and $sh.nvidia) {
         $g = (& nvidia-smi --query-gpu=utilization.gpu,clocks.gr,temperature.gpu,clocks_throttle_reasons.active,memory.used,memory.total --format=csv,noheader,nounits 2>$null) -replace ' ',''
         $c = $g -split ','
@@ -199,33 +199,44 @@ function Sample {
 function Peak($k) { ($hist | % { $_[$k] } | measure -Maximum).Maximum }
 function Low($k)  { ($hist | % { $_[$k] } | measure -Minimum).Minimum }
 
+# Cada causa lleva su solucion. $script:fixMap[causa corta] = que hacer (para el informe).
+$script:fixMap = @{}; $script:lastFix = ''
 function Causas {
   if ($hist.Count -eq 0) { return 'sin datos del PC' }
-  $c = @(); $last = $hist[$hist.Count-1]
-  if ((Low 'ram') -lt 1500) { $c += "poca RAM libre ($(Low 'ram') MB)" }
-  if ((Peak 'pages') -ge 1500 -and (Low 'ram') -lt 4000) { $c += "Windows usando el disco como RAM ($(Peak 'pages') paginas/s)" }
-  if ((Peak 'diskQ') -ge 4) { $c += "disco saturado (cola $(Peak 'diskQ'))" }
-  if ((Peak 'dpc') -ge 5 -or (Peak 'intr') -ge 5) { $c += "latencia de drivers alta (DPC $(Peak 'dpc')%, interrupciones $(Peak 'intr')%)" }
-  if ((Peak 'temp') -ge 83) { $c += "GPU muy caliente ($(Peak 'temp') C)" }
-  $thr = [int](Peak 'thr'); if ($thr -band 0xE8) { $c += 'la GPU se frena por temperatura o energia' }
-  if ((Peak 'vram') -ge 95) { $c += "VRAM casi llena ($(Peak 'vram')%): baja texturas" }
-  if ((Peak 'gpu') -ge 97) { $c += "GPU al limite ($(Peak 'gpu')%): baja graficos o resolucion" }
-  if ((Peak 'cpu') -ge 90) { $c += "CPU al limite ($(Peak 'cpu')%)" }
-  elseif ((Peak 'core') -ge 92) { $c += "un nucleo de CPU saturado ($(Peak 'core')%): el juego esta limitado por un solo hilo" }
-  if ((Low 'perf') -lt 60 -and (Peak 'cpu') -ge 40) { $c += "la CPU baja su frecuencia ($(Low 'perf')% del reloj base): ahorro de energia o calor" }
-  if ((Peak 'topCpu') -ge 15) {
-    $who = switch -Wildcard ($last.top) {
-      'MsMpEng*' { 'el antivirus (Windows Defender) esta escaneando' }
-      'TiWorker*' { 'Windows Update esta instalando algo' } 'TrustedInstaller*' { 'Windows Update esta instalando algo' }
-      'SearchIndexer*' { 'el indexado de busqueda de Windows' }
-      default { "otro programa gasta CPU: $($last.top)" } }
-    $c += "$who ($([int](Peak 'topCpu'))%)" }
-  if ((Peak 'ping') -ge 150 -or (Peak 'loss') -ge 30) {
-    if ((Peak 'rping') -ge 100 -or (Peak 'rloss') -ge 30) { $c += "mala conexion con tu router (ping $(Peak 'rping') ms): wifi o cable" }
-    else { $c += "ping alto a internet ($(Peak 'ping') ms, perdida $(Peak 'loss')%): problema de tu operador o del servidor" }
+  $c = @(); $fx = @(); $last = $hist[$hist.Count-1]
+  $add = {
+    param($txt, $fix)
+    $script:c += $txt; if ($fix) { $script:fx += $fix }
+    $k = ($txt -replace '\s*\(.*$','').Trim(); if ($k -and $fix) { $script:fixMap[$k] = $fix }
   }
-  if ($c.Count -eq 0) { $c += 'ninguna causa clara en el PC; probable carga del propio juego (mapa, shaders, fisicas) o del servidor' }
-  $c -join '; '
+  $script:c = @(); $script:fx = @()
+  if ((Low 'ram') -lt 1500) { & $add "poca RAM libre ($(Low 'ram') MB)" 'Cierra navegador, Discord, Spotify y otros programas antes de jugar. Si pasa siempre, necesitas mas RAM.' }
+  if ((Peak 'pages') -ge 1500 -and (Low 'ram') -lt 4000) { & $add "Windows usando el disco como RAM ($(Peak 'pages') paginas/s)" 'Libera RAM cerrando programas y deja el archivo de paginacion en automatico y en el SSD (Configuracion > Sistema > Acerca de > Config. avanzada > Rendimiento).' }
+  if ((Peak 'diskQ') -ge 4) { & $add "disco saturado (cola $(Peak 'diskQ'))" 'Instala el juego en el SSD NVMe, pausa descargas, OneDrive y escaneos del antivirus mientras juegas.' }
+  if ((Peak 'dpc') -ge 5 -or (Peak 'intr') -ge 5) { & $add "latencia de drivers alta (DPC $(Peak 'dpc')%, interrupciones $(Peak 'intr')%)" 'Actualiza los drivers de red, audio y chipset; desactiva el Bluetooth/Wi-Fi que no uses; para ver que driver es, usa LatencyMon.' }
+  if ((Peak 'temp') -ge 83) { & $add "GPU muy caliente ($(Peak 'temp') C)" 'Limpia el polvo, mejora la ventilacion de la caja, sube la curva del ventilador de la GPU (MSI Afterburner) o limita los FPS.' }
+  $thr = [int](Peak 'thr'); if ($thr -band 0xE8) { & $add 'la GPU se frena por temperatura o energia' 'Revisa temperaturas y la fuente de alimentacion; pon el plan de energia en Alto rendimiento y en el panel NVIDIA "Preferir maximo rendimiento".' }
+  if ((Peak 'vram') -ge 95) { & $add "VRAM casi llena ($(Peak 'vram')%): baja texturas" 'Baja la calidad de texturas un nivel, reduce la resolucion o cierra programas que usan la GPU (Chrome, OBS).' }
+  if ((Peak 'gpu') -ge 97) { & $add "GPU al limite ($(Peak 'gpu')%): baja graficos o resolucion" 'Baja sombras, efectos y reflejos; activa DLSS/FSR si el juego lo tiene; limita los FPS unos 3 por debajo de los Hz del monitor.' }
+  if ((Peak 'cpu') -ge 90) { & $add "CPU al limite ($(Peak 'cpu')%)" 'Cierra programas en segundo plano y baja los ajustes que dependen de la CPU (distancia de vision, poblacion, sombras, fisicas).' }
+  elseif ((Peak 'core') -ge 92) { & $add "un nucleo de CPU saturado ($(Peak 'core')%): el juego esta limitado por un solo hilo" 'Baja ajustes que cargan la CPU (distancia de dibujado, poblacion, fisicas, sombras); cerrar otros programas ayuda poco: es limite del propio juego.' }
+  if ((Low 'perf') -lt 60 -and (Peak 'cpu') -ge 40) { & $add "la CPU baja su frecuencia ($(Low 'perf')% del reloj base): ahorro de energia o calor" 'Pon el plan de energia en Alto rendimiento (o Maximo) y revisa la refrigeracion de la CPU.' }
+  if ((Peak 'topCpu') -ge 15 -and $last.top -and $last.top -notlike (($script:curGame -replace '\.exe$','') + '*')) {
+    switch -Wildcard ($last.top) {
+      'MsMpEng*' { & $add "el antivirus (Windows Defender) esta escaneando ($([int](Peak 'topCpu'))%)" 'Anade la carpeta del juego a las exclusiones de Defender (Seguridad de Windows > Proteccion contra virus > Exclusiones) y programa los analisis fuera de tus horas de juego.' }
+      'TiWorker*' { & $add "Windows Update esta instalando algo ($([int](Peak 'topCpu'))%)" 'Deja que termine o pausa las actualizaciones (Configuracion > Windows Update > Pausar) mientras juegas.' }
+      'TrustedInstaller*' { & $add "Windows Update esta instalando algo ($([int](Peak 'topCpu'))%)" 'Deja que termine o pausa las actualizaciones (Configuracion > Windows Update > Pausar) mientras juegas.' }
+      'SearchIndexer*' { & $add "el indexado de busqueda de Windows ($([int](Peak 'topCpu'))%)" 'Ya va a terminar solo; si se repite, desactiva el indexado de la unidad del juego (Opciones de indexacion).' }
+      default { & $add "otro programa gasta CPU: $($last.top) ($([int](Peak 'topCpu'))%)" "Cierra $($last.top) antes de jugar (Administrador de tareas > Finalizar tarea) o quitalo del inicio de Windows." }
+    }
+  }
+  if ((Peak 'ping') -ge 150 -or (Peak 'loss') -ge 30) {
+    if ((Peak 'rping') -ge 100 -or (Peak 'rloss') -ge 30) { & $add "mala conexion con tu router (ping $(Peak 'rping') ms): wifi o cable" 'Usa cable de red en vez de Wi-Fi; si es Wi-Fi, usa la banda de 5 GHz y acercate al router; reinicia el router y pausa descargas en otros dispositivos.' }
+    else { & $add "ping alto a internet ($(Peak 'ping') ms, perdida $(Peak 'loss')%): problema de tu operador o del servidor" 'Prueba otro servidor o region del juego, desactiva VPN y descargas, reinicia el router; si dura, avisa a tu operador.' }
+  }
+  if ($script:c.Count -eq 0) { & $add 'ninguna causa clara en el PC; probable carga del propio juego (mapa, shaders, fisicas) o del servidor' 'Instala el juego en el SSD, actualiza el driver de la GPU, borra la cache de shaders, verifica los archivos del juego y baja la calidad de sombras/efectos. Si solo pasa al cargar mapa o entrar en partida, es normal.' }
+  $script:lastFix = ($script:fx | select -Unique) -join ' | '
+  $script:c -join '; '
 }
 
 function SystemAlert {
@@ -426,11 +437,13 @@ $timer.Add_Tick({
     if ($script:pending.Count -gt 0 -and $since -ge 10) {
       $worst = $script:pending | sort ms -Desc | select -First 1; $n = $script:pending.Count
       $t = if ($worst.ms -gt 0) { "Tiron de $([int]$worst.ms) ms ($n en total)" } else { 'Posible problema en el PC o la red' }
-      Log "$t -> $($worst.causa)"
+      Log "$t -> $($worst.causa)"; if ($script:lastFix) { Log "   Solucion: $($script:lastFix)" }
       if ($worst.ms -gt 0 -and $sGame) { $sEvents.Add(@{ t=(Get-Date); ms=$worst.ms; causa=$worst.causa })
         foreach ($cz in ($worst.causa -split '; ')) { $k = ($cz -replace '\s*\(.*$','').Trim(); if ($k) { $sCauses[$k] = 1 + [int]$sCauses[$k] } } }
       if ($cfg.sound) { [Media.SystemSounds]::Exclamation.Play() }
-      $tray.ShowBalloonTip(6000,"StutterHunter: $t",$worst.causa,'Warning')
+      $bt = $worst.causa; if ($script:lastFix) { $bt += "`nQue hacer: " + ($script:lastFix -split ' \| ')[0] }
+      if ($bt.Length -gt 250) { $bt = $bt.Substring(0,247) + '...' }
+      $tray.ShowBalloonTip(8000,"StutterHunter: $t",$bt,'Warning')
       $script:pending = @(); $script:lastAlert = Get-Date
     } elseif ($script:pending.Count -gt 0) {
       Log ('(agrupado) ' + (($script:pending | % { if ($_.ms) { "$([int]$_.ms) ms" } else { 'sistema' } }) -join ', ')); $script:pending = @()

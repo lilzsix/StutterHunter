@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+- Cada causa detectada trae su **solucion** (que hacer): se muestra en el aviso, en el registro (`Solucion:`) y en una tabla del informe.
+- El sondeo de StutterHunter (WmiPrvSE) y PowerShell ya no se acusan como "otro programa", y el propio juego tampoco.
+
 ## 0.4.1
 - Actualización: al abrir (y cada 24 h, solo si no hay juego en marcha) compara `VERSION` con GitHub; si hay una nueva, pregunta y reemplaza los archivos del programa, guardando copia en `backup\`. Menú **Buscar actualizaciones**; se desactiva con `"autoUpdate": false` en config.json.
 
