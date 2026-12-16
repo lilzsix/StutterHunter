@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.3
+- No deja lanzar dos grabaciones a la vez (se peleaban y ninguna grababa).
+- Si el programa se cierra sin usar Salir, lo avisa y lo anota al volver a abrirlo.
+- Los "ciclo lento" indican en que paso se va el tiempo.
+
 ## 0.6.2
 - Corrige que la ventana **Arreglar problemas** quedaba invisible cuando el programa se arrancaba oculto (por ejemplo tras actualizarse).
 - Prueba nueva `tests/Test-Window.ps1`.

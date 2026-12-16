@@ -4,7 +4,7 @@
 param([string]$Csv = '', [switch]$Test)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$script:Version = '0.6.2'
+$script:Version = '0.6.3'
 $updBase = 'https://raw.githubusercontent.com/lilzsix/StutterHunter/main/'
 $cfgPath = Join-Path $dir 'config.json'
 $logPath = Join-Path $dir ('registro-' + (Get-Date -f 'yyyy-MM-dd') + '.log')
@@ -323,6 +323,7 @@ function Ensure-PresentMon {
   } catch { Log "PresentMon: fallo de descarga: $_"; return $false }
 }
 $mRec.Add_Click({
+  if (Get-Process PresentMon -ErrorAction SilentlyContinue) { $tray.ShowBalloonTip(4000,'StutterHunter','Ya esta grabando. Para empezar de nuevo usa antes "Parar grabacion de fotogramas".','Info'); return }
   if (-not (Ensure-PresentMon)) { return }
   $cmd = Join-Path $dir 'grabar.cmd'
   $ex = ($blocked + @($cfg.ignore) | % { '--exclude ' + ($_ -replace '\.exe$','') + '.exe' }) -join ' '
@@ -385,6 +386,7 @@ $mAuto.Add_Click({
   else { Remove-ItemProperty $runKey -Name StutterHunter -ErrorAction SilentlyContinue; Log 'arranque con Windows: desactivado' }
 })
 $mExit.Add_Click({
+  Log 'SALIR'; if (-not $Csv -and -not $Test) { Remove-Item (Join-Path $dir 'running.lock') -Force -ErrorAction SilentlyContinue }
   EndSession; $shared.stop = $true
   Log "FIN: fotogramas $totalFrames, tirones detectados: $stutters"
   $tray.Visible = $false; [Windows.Forms.Application]::Exit()
@@ -600,11 +602,29 @@ function Show-Fixes {
 $mFix.Add_Click({ Show-Fixes })
 $tray.Add_BalloonTipClicked({ if (-not $script:curGame -and $script:seen.Count) { Show-Fixes } })
 
+$lockPath = Join-Path $dir 'running.lock'
+if (-not $Csv -and -not $Test) {
+  if (Test-Path $lockPath) {
+    $alive = (Get-Item $lockPath).LastWriteTime
+    $boot = try { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime } catch { [datetime]::MinValue }
+    if ($alive -gt $boot) {                       # si el PC se apago despues, no es un fallo del programa
+      Log "AVISO: la vez anterior el programa se cerro sin usar Salir (ultima senal: $($alive.ToString('dd/MM HH:mm')))"
+      $tray.ShowBalloonTip(6000,'StutterHunter',"La vez anterior el programa se cerro sin avisar (hacia las $($alive.ToString('HH:mm'))).",'Warning')
+    }
+  }
+  Set-Content $lockPath "$PID"
+}
+
 $timer = New-Object Windows.Forms.Timer; $timer.Interval = 1500
 $timer.Add_Tick({
   try {
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $script:tick++; DetectGame; Sample; ReadFrames; Poll-Update
+    $script:tick++
+    DetectGame; $t1 = $sw.ElapsedMilliseconds
+    Sample; $t2 = $sw.ElapsedMilliseconds
+    ReadFrames; $t3 = $sw.ElapsedMilliseconds
+    Poll-Update
+    if ($script:tick % 40 -eq 0 -and -not $Csv -and -not $Test) { Set-Content $lockPath "$PID" }
     if (SystemAlert) { $script:pending += [pscustomobject]@{ ms=0; causa=(Causas) } }
     $since = ((Get-Date)-$script:lastAlert).TotalSeconds
     if ($script:pending.Count -gt 0 -and $since -ge 10) {
@@ -626,7 +646,7 @@ $timer.Add_Tick({
     if ($script:ov) { $show = [bool]$script:curGame -and $script:frames.Count -gt 5
       if ($show -and -not $script:ov.Visible) { $script:ov.Show() } elseif (-not $show -and $script:ov.Visible) { $script:ov.Hide() }
       if ($show) { $script:ovPanel.Invalidate() } }
-    if ($sw.ElapsedMilliseconds -gt 400) { Log "(ciclo lento: $($sw.ElapsedMilliseconds) ms)" }
+    if ($sw.ElapsedMilliseconds -gt 400) { Log "(ciclo lento: $($sw.ElapsedMilliseconds) ms; juego $t1, muestra $($t2-$t1), fotogramas $($t3-$t2), resto $($sw.ElapsedMilliseconds-$t3))" }
   } catch { Log "error interno: $_" }
 })
 Log "INICIO (deteccion automatica de juego). Fotogramas: $(if ($chunks) { "trozos frames-*.csv" } else { $Csv }). Router: $gw"
