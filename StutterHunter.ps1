@@ -4,7 +4,7 @@
 param([string]$Csv = '', [switch]$Test)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$script:Version = '0.6.1'
+$script:Version = '0.6.2'
 $updBase = 'https://raw.githubusercontent.com/lilzsix/StutterHunter/main/'
 $cfgPath = Join-Path $dir 'config.json'
 $logPath = Join-Path $dir ('registro-' + (Get-Date -f 'yyyy-MM-dd') + '.log')
@@ -26,6 +26,12 @@ if (-not $cfg.PSObject.Properties['stutterMs']) { $cfg | Add-Member -NotePropert
 if (-not $cfg.PSObject.Properties['sound']) { $cfg | Add-Member -NotePropertyName sound -NotePropertyValue $false }
 if (-not $cfg.PSObject.Properties['autoUpdate']) { $cfg | Add-Member -NotePropertyName autoUpdate -NotePropertyValue $true }
 if (-not $cfg.PSObject.Properties['overlay']) { $cfg | Add-Member -NotePropertyName overlay -NotePropertyValue $false }
+
+# Si se lanza oculto (Start-Process -WindowStyle Hidden), Windows esconde tambien la primera ventana que se abra.
+# Se "gasta" esa primera llamada sobre la consola, sin cambiar si se ve o no.
+Add-Type 'using System;using System.Runtime.InteropServices;public class WinFix{[DllImport("kernel32.dll")]public static extern IntPtr GetConsoleWindow();[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);}'
+$con = [WinFix]::GetConsoleWindow()
+if ($con -ne [IntPtr]::Zero) { [void][WinFix]::ShowWindow($con, $(if ([WinFix]::IsWindowVisible($con)) { 5 } else { 0 })) }
 
 # ---- deteccion automatica del juego: el programa en primer plano que dibuja fotogramas o esta a pantalla completa ----
 Add-Type @"

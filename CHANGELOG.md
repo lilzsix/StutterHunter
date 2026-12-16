@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+- Corrige que la ventana **Arreglar problemas** quedaba invisible cuando el programa se arrancaba oculto (por ejemplo tras actualizarse).
+- Prueba nueva `tests/Test-Window.ps1`.
+
 ## 0.6.1
 - Corrige el reinicio tras actualizar (los archivos se instalaban pero el programa no se volvia a abrir y avisaba de un error).
 - Cerrar programas solo lista apps con ventana y nunca fuerza el cierre.
