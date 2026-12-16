@@ -11,7 +11,8 @@ $logPath = Join-Path $dir ('registro-' + (Get-Date -f 'yyyy-MM-dd') + '.log')
 # una sola copia a la vez (se omite en modo prueba)
 if (-not $Csv -and -not $Test) {
   $mutex = New-Object Threading.Mutex($false,'Local\StutterHunter')
-  if (-not $mutex.WaitOne(0)) { exit }
+  $got = $false; try { $got = $mutex.WaitOne(8000) } catch [Threading.AbandonedMutexException] { $got = $true }
+  if (-not $got) { exit }
 }
 # Los fotogramas se graban en trozos de 5 min (frames-N.csv); los trozos ya leidos se borran solos,
 # asi el espacio en disco nunca crece. Con -Csv se lee un unico archivo (pruebas).
@@ -445,15 +446,14 @@ function Add-Undo($item) { $l = @(Get-Undo) + $item; ConvertTo-Json -InputObject
 function Get-HeavyApps {
   $me = (Get-Process -Id $PID).SessionId; $game = $script:curGame -replace '\.exe$',''
   Get-Process | ? { $_.SessionId -eq $me -and $_.ProcessName -notmatch $script:protected -and $_.ProcessName -ne $game } |
-    Group-Object ProcessName | % { [pscustomobject]@{ name=$_.Name; mb=[int](($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB) } } |
+    Group-Object ProcessName | ? { @($_.Group | ? { $_.MainWindowHandle -ne 0 }).Count } | % { [pscustomobject]@{ name=$_.Name; mb=[int](($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB) } } |
     ? { $_.mb -ge 80 } | Sort-Object mb -Descending | Select-Object -First 12
 }
 function Close-App($name) {
   if ($name -match $script:protected) { return }
-  $procs = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
-  $win = @($procs | ? { $_.MainWindowHandle -ne 0 })
-  if ($win.Count) { $win | % { [void]$_.CloseMainWindow() } } else { $procs | Stop-Process -Force -ErrorAction SilentlyContinue }
-  Log "arreglo: cerrado $name"
+  # se le pide que se cierre (como pulsar la X); nunca se fuerza
+  @(Get-Process -Name $name -ErrorAction SilentlyContinue | ? { $_.MainWindowHandle -ne 0 }) | % { [void]$_.CloseMainWindow() }
+  Log "arreglo: pedido cerrar $name"
 }
 
 function Get-StartupApps {
@@ -508,7 +508,7 @@ function Undo-Fixes {
 
 function Get-FixCatalog {
   @(
-    @{ id='close';   tier='Arreglar'; causes='ram','pages','cpu','core','other'; title='Cerrar programas que gastan memoria'; desc='Eliges cuales. Guarda tu trabajo antes: cerrar no se puede deshacer.' }
+    @{ id='close';   tier='Arreglar'; causes='ram','pages','cpu','core','other'; title='Cerrar programas que gastan memoria'; desc='Pide a los programas abiertos que elijas que se cierren. Guarda antes. Algunos solo se esconden junto al reloj: salte de ellos desde alli.' }
     @{ id='startup'; tier='Arreglar'; causes='ram','cpu','other'; title='Quitar programas del inicio de Windows'; desc='Eliges cuales. Se puede deshacer.' }
     @{ id='power';   tier='Arreglar'; causes='perf','thr'; title='Plan de energia: Alto rendimiento'; desc='Evita que la CPU baje de frecuencia. Se puede deshacer.' }
     @{ id='dvr';     tier='Arreglar'; causes=@(); title='Desactivar la grabacion en segundo plano de Xbox'; desc='Quita una carga que no usas si no grabas clips con Windows. Se puede deshacer.' }
@@ -550,8 +550,8 @@ function Invoke-Fix($id) {
       $sel = @(Select-Items 'Cuales NO deben arrancar con Windows?' $apps)
       if ($sel -and (Confirm-Fix "Dejaran de arrancar con Windows: $($sel -join ', ').`nContinuar?")) { $sel | % { Disable-Startup $_ } }
     }
-    'power' { if (Confirm-Fix 'Cambiar el plan de energia a Alto rendimiento?') { if (-not (Set-PowerHigh)) { [Windows.Forms.MessageBox]::Show('Este PC no tiene el plan Alto rendimiento.','StutterHunter') | Out-Null } } }
-    'dvr'   { if (Confirm-Fix 'Desactivar la grabacion en segundo plano de Xbox (Game DVR)?') { Disable-GameDvr } }
+    'power' { if ((powercfg /getactivescheme | Out-String) -match '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c') { [Windows.Forms.MessageBox]::Show('Ya esta puesto Alto rendimiento.','StutterHunter') | Out-Null } elseif (Confirm-Fix 'Cambiar el plan de energia a Alto rendimiento?') { if (-not (Set-PowerHigh)) { [Windows.Forms.MessageBox]::Show('Este PC no tiene el plan Alto rendimiento.','StutterHunter') | Out-Null } } }
+    'dvr'   { if (-not @($script:dvrPaths | ? { (Get-ItemProperty $_[0] -Name $_[1] -ErrorAction SilentlyContinue).($_[1]) -ne 0 }).Count) { [Windows.Forms.MessageBox]::Show('Ya estaba desactivada.','StutterHunter') | Out-Null } elseif (Confirm-Fix 'Desactivar la grabacion en segundo plano de Xbox (Game DVR)?') { Disable-GameDvr } }
   }
 }
 

@@ -28,6 +28,7 @@ $ok = [ordered]@{
   'deshacer los reactiva'            = ($restored -join ',') -eq 'AppDos,AppUno' -and $undone -eq 3
   'deshacer quita valores nuevos'    = $null -eq (Get-ItemProperty "$key\Dvr" -ErrorAction SilentlyContinue).AppCaptureEnabled
   'no ofrece cerrar lo protegido'    = -not @($heavy | ? { $_.name -match $script:protected }).Count
+  'solo programas con ventana'       = -not @($heavy | ? { -not @(Get-Process -Name $_.name -ErrorAction SilentlyContinue | ? { $_.MainWindowHandle -ne 0 }).Count }).Count
   'protege anticheats y Windows'     = -not @('csrss','dwm','svchost','explorer','MsMpEng','EasyAntiCheat_EOS','BEService','vgc','EAAntiCheat.GameService' | ? { $_ -notmatch $script:protected }).Count
 }
 $script:curGame = ''; $script:seen = @{ ram=@{text='poca RAM libre (900 MB)';fix='Cierra programas.'}; temp=@{text='GPU muy caliente (86 C)';fix='Limpia el polvo, mejora la ventilacion o limita los FPS.'} }
