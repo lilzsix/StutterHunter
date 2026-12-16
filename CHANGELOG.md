@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+- Ventana **Arreglar problemas**: botones para cerrar programas, quitarlos del inicio de Windows, plan de energia y grabacion de Xbox (con confirmacion y **Deshacer**), atajos a ajustes de Windows y consejos segun lo detectado.
+- Prueba nueva `tests/Test-Fixes.ps1`.
+
 ## 0.5.0
 - Cada causa detectada trae su **solucion** (que hacer): se muestra en el aviso, en el registro (`Solucion:`) y en una tabla del informe.
 - El sondeo de StutterHunter (WmiPrvSE) y PowerShell ya no se acusan como "otro programa", y el propio juego tampoco.

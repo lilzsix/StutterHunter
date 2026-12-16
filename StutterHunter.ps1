@@ -4,7 +4,7 @@
 param([string]$Csv = '', [switch]$Test)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$script:Version = '0.5.0'
+$script:Version = '0.6.0'
 $updBase = 'https://raw.githubusercontent.com/lilzsix/StutterHunter/main/'
 $cfgPath = Join-Path $dir 'config.json'
 $logPath = Join-Path $dir ('registro-' + (Get-Date -f 'yyyy-MM-dd') + '.log')
@@ -200,41 +200,42 @@ function Peak($k) { ($hist | % { $_[$k] } | measure -Maximum).Maximum }
 function Low($k)  { ($hist | % { $_[$k] } | measure -Minimum).Minimum }
 
 # Cada causa lleva su solucion. $script:fixMap[causa corta] = que hacer (para el informe).
-$script:fixMap = @{}; $script:lastFix = ''
+$script:fixMap = @{}; $script:lastFix = ''; $script:seen = @{}
 function Causas {
   if ($hist.Count -eq 0) { return 'sin datos del PC' }
   $c = @(); $fx = @(); $last = $hist[$hist.Count-1]
   $add = {
-    param($txt, $fix)
+    param($id, $txt, $fix)
+    if ($id) { $script:seen[$id] = @{ text=$txt; fix=$fix } }
     $script:c += $txt; if ($fix) { $script:fx += $fix }
     $k = ($txt -replace '\s*\(.*$','').Trim(); if ($k -and $fix) { $script:fixMap[$k] = $fix }
   }
   $script:c = @(); $script:fx = @()
-  if ((Low 'ram') -lt 1500) { & $add "poca RAM libre ($(Low 'ram') MB)" 'Cierra navegador, Discord, Spotify y otros programas antes de jugar. Si pasa siempre, necesitas mas RAM.' }
-  if ((Peak 'pages') -ge 1500 -and (Low 'ram') -lt 4000) { & $add "Windows usando el disco como RAM ($(Peak 'pages') paginas/s)" 'Libera RAM cerrando programas y deja el archivo de paginacion en automatico y en el SSD (Configuracion > Sistema > Acerca de > Config. avanzada > Rendimiento).' }
-  if ((Peak 'diskQ') -ge 4) { & $add "disco saturado (cola $(Peak 'diskQ'))" 'Instala el juego en el SSD NVMe, pausa descargas, OneDrive y escaneos del antivirus mientras juegas.' }
-  if ((Peak 'dpc') -ge 5 -or (Peak 'intr') -ge 5) { & $add "latencia de drivers alta (DPC $(Peak 'dpc')%, interrupciones $(Peak 'intr')%)" 'Actualiza los drivers de red, audio y chipset; desactiva el Bluetooth/Wi-Fi que no uses; para ver que driver es, usa LatencyMon.' }
-  if ((Peak 'temp') -ge 83) { & $add "GPU muy caliente ($(Peak 'temp') C)" 'Limpia el polvo, mejora la ventilacion de la caja, sube la curva del ventilador de la GPU (MSI Afterburner) o limita los FPS.' }
-  $thr = [int](Peak 'thr'); if ($thr -band 0xE8) { & $add 'la GPU se frena por temperatura o energia' 'Revisa temperaturas y la fuente de alimentacion; pon el plan de energia en Alto rendimiento y en el panel NVIDIA "Preferir maximo rendimiento".' }
-  if ((Peak 'vram') -ge 95) { & $add "VRAM casi llena ($(Peak 'vram')%): baja texturas" 'Baja la calidad de texturas un nivel, reduce la resolucion o cierra programas que usan la GPU (Chrome, OBS).' }
-  if ((Peak 'gpu') -ge 97) { & $add "GPU al limite ($(Peak 'gpu')%): baja graficos o resolucion" 'Baja sombras, efectos y reflejos; activa DLSS/FSR si el juego lo tiene; limita los FPS unos 3 por debajo de los Hz del monitor.' }
-  if ((Peak 'cpu') -ge 90) { & $add "CPU al limite ($(Peak 'cpu')%)" 'Cierra programas en segundo plano y baja los ajustes que dependen de la CPU (distancia de vision, poblacion, sombras, fisicas).' }
-  elseif ((Peak 'core') -ge 92) { & $add "un nucleo de CPU saturado ($(Peak 'core')%): el juego esta limitado por un solo hilo" 'Baja ajustes que cargan la CPU (distancia de dibujado, poblacion, fisicas, sombras); cerrar otros programas ayuda poco: es limite del propio juego.' }
-  if ((Low 'perf') -lt 60 -and (Peak 'cpu') -ge 40) { & $add "la CPU baja su frecuencia ($(Low 'perf')% del reloj base): ahorro de energia o calor" 'Pon el plan de energia en Alto rendimiento (o Maximo) y revisa la refrigeracion de la CPU.' }
+  if ((Low 'ram') -lt 1500) { & $add 'ram' "poca RAM libre ($(Low 'ram') MB)" 'Cierra navegador, Discord, Spotify y otros programas antes de jugar. Si pasa siempre, necesitas mas RAM.' }
+  if ((Peak 'pages') -ge 1500 -and (Low 'ram') -lt 4000) { & $add 'pages' "Windows usando el disco como RAM ($(Peak 'pages') paginas/s)" 'Libera RAM cerrando programas y deja el archivo de paginacion en automatico y en el SSD (Configuracion > Sistema > Acerca de > Config. avanzada > Rendimiento).' }
+  if ((Peak 'diskQ') -ge 4) { & $add 'disk' "disco saturado (cola $(Peak 'diskQ'))" 'Instala el juego en el SSD NVMe, pausa descargas, OneDrive y escaneos del antivirus mientras juegas.' }
+  if ((Peak 'dpc') -ge 5 -or (Peak 'intr') -ge 5) { & $add 'dpc' "latencia de drivers alta (DPC $(Peak 'dpc')%, interrupciones $(Peak 'intr')%)" 'Actualiza los drivers de red, audio y chipset; desactiva el Bluetooth/Wi-Fi que no uses; para ver que driver es, usa LatencyMon.' }
+  if ((Peak 'temp') -ge 83) { & $add 'temp' "GPU muy caliente ($(Peak 'temp') C)" 'Limpia el polvo, mejora la ventilacion de la caja, sube la curva del ventilador de la GPU (MSI Afterburner) o limita los FPS.' }
+  $thr = [int](Peak 'thr'); if ($thr -band 0xE8) { & $add 'thr' 'la GPU se frena por temperatura o energia' 'Revisa temperaturas y la fuente de alimentacion; pon el plan de energia en Alto rendimiento y en el panel NVIDIA "Preferir maximo rendimiento".' }
+  if ((Peak 'vram') -ge 95) { & $add 'vram' "VRAM casi llena ($(Peak 'vram')%): baja texturas" 'Baja la calidad de texturas un nivel, reduce la resolucion o cierra programas que usan la GPU (Chrome, OBS).' }
+  if ((Peak 'gpu') -ge 97) { & $add 'gpu' "GPU al limite ($(Peak 'gpu')%): baja graficos o resolucion" 'Baja sombras, efectos y reflejos; activa DLSS/FSR si el juego lo tiene; limita los FPS unos 3 por debajo de los Hz del monitor.' }
+  if ((Peak 'cpu') -ge 90) { & $add 'cpu' "CPU al limite ($(Peak 'cpu')%)" 'Cierra programas en segundo plano y baja los ajustes que dependen de la CPU (distancia de vision, poblacion, sombras, fisicas).' }
+  elseif ((Peak 'core') -ge 92) { & $add 'core' "un nucleo de CPU saturado ($(Peak 'core')%): el juego esta limitado por un solo hilo" 'Baja ajustes que cargan la CPU (distancia de dibujado, poblacion, fisicas, sombras); cerrar otros programas ayuda poco: es limite del propio juego.' }
+  if ((Low 'perf') -lt 60 -and (Peak 'cpu') -ge 40) { & $add 'perf' "la CPU baja su frecuencia ($(Low 'perf')% del reloj base): ahorro de energia o calor" 'Pon el plan de energia en Alto rendimiento (o Maximo) y revisa la refrigeracion de la CPU.' }
   if ((Peak 'topCpu') -ge 15 -and $last.top -and $last.top -notlike (($script:curGame -replace '\.exe$','') + '*')) {
     switch -Wildcard ($last.top) {
-      'MsMpEng*' { & $add "el antivirus (Windows Defender) esta escaneando ($([int](Peak 'topCpu'))%)" 'Anade la carpeta del juego a las exclusiones de Defender (Seguridad de Windows > Proteccion contra virus > Exclusiones) y programa los analisis fuera de tus horas de juego.' }
-      'TiWorker*' { & $add "Windows Update esta instalando algo ($([int](Peak 'topCpu'))%)" 'Deja que termine o pausa las actualizaciones (Configuracion > Windows Update > Pausar) mientras juegas.' }
-      'TrustedInstaller*' { & $add "Windows Update esta instalando algo ($([int](Peak 'topCpu'))%)" 'Deja que termine o pausa las actualizaciones (Configuracion > Windows Update > Pausar) mientras juegas.' }
-      'SearchIndexer*' { & $add "el indexado de busqueda de Windows ($([int](Peak 'topCpu'))%)" 'Ya va a terminar solo; si se repite, desactiva el indexado de la unidad del juego (Opciones de indexacion).' }
-      default { & $add "otro programa gasta CPU: $($last.top) ($([int](Peak 'topCpu'))%)" "Cierra $($last.top) antes de jugar (Administrador de tareas > Finalizar tarea) o quitalo del inicio de Windows." }
+      'MsMpEng*' { & $add 'av' "el antivirus (Windows Defender) esta escaneando ($([int](Peak 'topCpu'))%)" 'Anade la carpeta del juego a las exclusiones de Defender (Seguridad de Windows > Proteccion contra virus > Exclusiones) y programa los analisis fuera de tus horas de juego.' }
+      'TiWorker*' { & $add 'update' "Windows Update esta instalando algo ($([int](Peak 'topCpu'))%)" 'Deja que termine o pausa las actualizaciones (Configuracion > Windows Update > Pausar) mientras juegas.' }
+      'TrustedInstaller*' { & $add 'update' "Windows Update esta instalando algo ($([int](Peak 'topCpu'))%)" 'Deja que termine o pausa las actualizaciones (Configuracion > Windows Update > Pausar) mientras juegas.' }
+      'SearchIndexer*' { & $add 'search' "el indexado de busqueda de Windows ($([int](Peak 'topCpu'))%)" 'Ya va a terminar solo; si se repite, desactiva el indexado de la unidad del juego (Opciones de indexacion).' }
+      default { & $add 'other' "otro programa gasta CPU: $($last.top) ($([int](Peak 'topCpu'))%)" "Cierra $($last.top) antes de jugar (Administrador de tareas > Finalizar tarea) o quitalo del inicio de Windows." }
     }
   }
   if ((Peak 'ping') -ge 150 -or (Peak 'loss') -ge 30) {
-    if ((Peak 'rping') -ge 100 -or (Peak 'rloss') -ge 30) { & $add "mala conexion con tu router (ping $(Peak 'rping') ms): wifi o cable" 'Usa cable de red en vez de Wi-Fi; si es Wi-Fi, usa la banda de 5 GHz y acercate al router; reinicia el router y pausa descargas en otros dispositivos.' }
-    else { & $add "ping alto a internet ($(Peak 'ping') ms, perdida $(Peak 'loss')%): problema de tu operador o del servidor" 'Prueba otro servidor o region del juego, desactiva VPN y descargas, reinicia el router; si dura, avisa a tu operador.' }
+    if ((Peak 'rping') -ge 100 -or (Peak 'rloss') -ge 30) { & $add 'router' "mala conexion con tu router (ping $(Peak 'rping') ms): wifi o cable" 'Usa cable de red en vez de Wi-Fi; si es Wi-Fi, usa la banda de 5 GHz y acercate al router; reinicia el router y pausa descargas en otros dispositivos.' }
+    else { & $add 'isp' "ping alto a internet ($(Peak 'ping') ms, perdida $(Peak 'loss')%): problema de tu operador o del servidor" 'Prueba otro servidor o region del juego, desactiva VPN y descargas, reinicia el router; si dura, avisa a tu operador.' }
   }
-  if ($script:c.Count -eq 0) { & $add 'ninguna causa clara en el PC; probable carga del propio juego (mapa, shaders, fisicas) o del servidor' 'Instala el juego en el SSD, actualiza el driver de la GPU, borra la cache de shaders, verifica los archivos del juego y baja la calidad de sombras/efectos. Si solo pasa al cargar mapa o entrar en partida, es normal.' }
+  if ($script:c.Count -eq 0) { & $add 'unknown' 'ninguna causa clara en el PC; probable carga del propio juego (mapa, shaders, fisicas) o del servidor' 'Instala el juego en el SSD, actualiza el driver de la GPU, borra la cache de shaders, verifica los archivos del juego y baja la calidad de sombras/efectos. Si solo pasa al cargar mapa o entrar en partida, es normal.' }
   $script:lastFix = ($script:fx | select -Unique) -join ' | '
   $script:c -join '; '
 }
@@ -289,6 +290,7 @@ $menu = New-Object Windows.Forms.ContextMenuStrip
 $mRec = $menu.Items.Add('Grabar fotogramas (pide permiso de administrador)')
 $mStop = $menu.Items.Add('Parar grabacion de fotogramas')
 $mGame = $menu.Items.Add('Ignorar un programa (no es un juego)...')
+$mFix = $menu.Items.Add('Arreglar problemas...')
 $mLog = $menu.Items.Add('Ver registro de hoy')
 $mRep = $menu.Items.Add('Ver ultimo informe')
 $mCfg = $menu.Items.Add('Abrir configuracion (config.json)')
@@ -321,7 +323,7 @@ $mRec.Add_Click({
   # La plantilla se detiene sola si PresentMon falla 3 veces seguidas (nunca entra en bucle).
   $tpl = Join-Path $dir 'grabar.template.cmd'
   if (-not (Test-Path $tpl)) { Log 'falta grabar.template.cmd: reinstala StutterHunter'; return }
-  (Get-Content $tpl -Raw).Replace('__DIR__',$dir).Replace('__EXCLUDES__',$ex).Replace('__SECONDS__','300') | Set-Content $cmd -Encoding ASCII
+  ((Get-Content $tpl -Raw) -replace "`r?`n","`r`n").Replace('__DIR__',$dir).Replace('__EXCLUDES__',$ex).Replace('__SECONDS__','300') | Set-Content $cmd -Encoding ASCII
   Start-Process cmd -Verb RunAs -WindowStyle Minimized -ArgumentList '/c',"`"$cmd`""
   $tray.ShowBalloonTip(4000,'StutterHunter','Acepta el aviso de Windows para empezar a medir los fotogramas.','Info')
 })
@@ -426,6 +428,170 @@ function Poll-Update {
   } elseif ($manual) { $tray.ShowBalloonTip(3000,'StutterHunter',"Ya tienes la ultima version ($($script:Version)).",'Info') }
 }
 $mUpd.Add_Click({ Start-UpdateCheck $true })
+
+# ---- arreglos de un clic ----
+# Niveles: Arreglar (lo hace y, si se puede, se deshace), Abrir (te lleva al ajuste), Consejo.
+# Nada se aplica sin confirmar ni con un juego en marcha. Ningun arreglo necesita administrador.
+$script:runPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$script:approvedPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+$script:dvrPaths = @(@('HKCU:\System\GameConfigStore','GameDVR_Enabled'), @('HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR','AppCaptureEnabled'))
+$script:undoPath = Join-Path $dir 'arreglos.json'
+# nunca se ofrece cerrar esto: Windows, antivirus, anticheats, este programa
+$script:protected = '^(System|Idle|Registry|Memory Compression|smss|csrss|wininit|winlogon|services|lsass|svchost|fontdrvhost|dwm|explorer|audiodg|sihost|ctfmon|taskhostw|conhost|RuntimeBroker|ShellExperienceHost|StartMenuExperienceHost|SearchHost|TextInputHost|ApplicationFrameHost|SecurityHealthSystray|SecurityHealthService|MsMpEng|NisSrv|powershell|pwsh|PresentMon|cmd|WindowsTerminal|claude|nvcontainer|NVDisplay\.Container|EasyAntiCheat.*|BEService.*|vgc|vgtray|vgk|EAAntiCheat.*|FACEIT.*)$'
+
+function Get-Undo { if (Test-Path $script:undoPath) { $x = Get-Content $script:undoPath -Raw | ConvertFrom-Json; @($x) } else { @() } }
+function Add-Undo($item) { $l = @(Get-Undo) + $item; ConvertTo-Json -InputObject @($l) -Depth 4 | Set-Content $script:undoPath -Encoding UTF8 }
+
+function Get-HeavyApps {
+  $me = (Get-Process -Id $PID).SessionId; $game = $script:curGame -replace '\.exe$',''
+  Get-Process | ? { $_.SessionId -eq $me -and $_.ProcessName -notmatch $script:protected -and $_.ProcessName -ne $game } |
+    Group-Object ProcessName | % { [pscustomobject]@{ name=$_.Name; mb=[int](($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB) } } |
+    ? { $_.mb -ge 80 } | Sort-Object mb -Descending | Select-Object -First 12
+}
+function Close-App($name) {
+  if ($name -match $script:protected) { return }
+  $procs = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
+  $win = @($procs | ? { $_.MainWindowHandle -ne 0 })
+  if ($win.Count) { $win | % { [void]$_.CloseMainWindow() } } else { $procs | Stop-Process -Force -ErrorAction SilentlyContinue }
+  Log "arreglo: cerrado $name"
+}
+
+function Get-StartupApps {
+  $k = Get-Item $script:runPath -ErrorAction SilentlyContinue; if (-not $k) { return }
+  foreach ($n in $k.GetValueNames()) {
+    if (-not $n -or $n -eq 'StutterHunter') { continue }
+    $b = (Get-ItemProperty $script:approvedPath -Name $n -ErrorAction SilentlyContinue).$n
+    if ($b -and ($b[0] % 2) -eq 1) { continue }      # ya desactivado
+    $n
+  }
+}
+function Disable-Startup($name) {
+  if (-not (Test-Path $script:approvedPath)) { New-Item $script:approvedPath -Force | Out-Null }
+  $old = (Get-ItemProperty $script:approvedPath -Name $name -ErrorAction SilentlyContinue).$name
+  $val = [byte[]](@(3,0,0,0) + [BitConverter]::GetBytes([DateTime]::Now.ToFileTime()))
+  Add-Undo ([pscustomobject]@{ id='startup'; name=$name; prev=$(if ($old) { [Convert]::ToBase64String($old) } else { '' }) })
+  New-ItemProperty $script:approvedPath -Name $name -PropertyType Binary -Value $val -Force | Out-Null
+  Log "arreglo: $name ya no arranca con Windows"
+}
+
+function Set-PowerHigh {
+  $cur = [regex]::Match((powercfg /getactivescheme | Out-String), '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}').Value
+  powercfg /setactive SCHEME_MIN 2>$null | Out-Null
+  if ($LASTEXITCODE -ne 0) { return $false }
+  Add-Undo ([pscustomobject]@{ id='power'; name='plan de energia'; prev=$cur }); Log 'arreglo: plan de energia Alto rendimiento'; $true
+}
+
+function Disable-GameDvr {
+  foreach ($d in $script:dvrPaths) {
+    if (-not (Test-Path $d[0])) { New-Item $d[0] -Force | Out-Null }
+    $old = (Get-ItemProperty $d[0] -Name $d[1] -ErrorAction SilentlyContinue).($d[1])
+    if ($old -eq 0) { continue }
+    Add-Undo ([pscustomobject]@{ id='dvr'; name=$d[1]; path=$d[0]; prev=$(if ($null -ne $old) { "$old" } else { '' }) })
+    New-ItemProperty $d[0] -Name $d[1] -PropertyType DWord -Value 0 -Force | Out-Null
+  }
+  Log 'arreglo: grabacion en segundo plano de Xbox desactivada'
+}
+
+function Undo-Fixes {
+  $list = @(Get-Undo); [array]::Reverse($list)
+  foreach ($u in $list) {
+    switch ($u.id) {
+      'startup' { if ($u.prev) { New-ItemProperty $script:approvedPath -Name $u.name -PropertyType Binary -Value ([Convert]::FromBase64String($u.prev)) -Force | Out-Null } else { Remove-ItemProperty $script:approvedPath -Name $u.name -ErrorAction SilentlyContinue } }
+      'power'   { if ($u.prev) { powercfg /setactive $u.prev 2>$null | Out-Null } }
+      'dvr'     { if ($u.prev) { New-ItemProperty $u.path -Name $u.name -PropertyType DWord -Value ([int]$u.prev) -Force | Out-Null } else { Remove-ItemProperty $u.path -Name $u.name -ErrorAction SilentlyContinue } }
+    }
+    Log "arreglo deshecho: $($u.name)"
+  }
+  Remove-Item $script:undoPath -Force -ErrorAction SilentlyContinue
+  $list.Count
+}
+
+function Get-FixCatalog {
+  @(
+    @{ id='close';   tier='Arreglar'; causes='ram','pages','cpu','core','other'; title='Cerrar programas que gastan memoria'; desc='Eliges cuales. Guarda tu trabajo antes: cerrar no se puede deshacer.' }
+    @{ id='startup'; tier='Arreglar'; causes='ram','cpu','other'; title='Quitar programas del inicio de Windows'; desc='Eliges cuales. Se puede deshacer.' }
+    @{ id='power';   tier='Arreglar'; causes='perf','thr'; title='Plan de energia: Alto rendimiento'; desc='Evita que la CPU baje de frecuencia. Se puede deshacer.' }
+    @{ id='dvr';     tier='Arreglar'; causes=@(); title='Desactivar la grabacion en segundo plano de Xbox'; desc='Quita una carga que no usas si no grabas clips con Windows. Se puede deshacer.' }
+    @{ id='av';      tier='Abrir'; causes=@('av'); title='Antivirus escaneando'; desc='Abre Seguridad de Windows. Puedes programar el analisis o excluir la carpeta del juego (excluir reduce la proteccion).'; open='windowsdefender:' }
+    @{ id='update';  tier='Abrir'; causes=@('update'); title='Windows Update'; desc='Abre Windows Update para pausar actualizaciones mientras juegas.'; open='ms-settings:windowsupdate' }
+    @{ id='search';  tier='Abrir'; causes=@('search'); title='Indexado de busqueda'; desc='Abre las opciones de indexacion.'; open='control.exe'; arg='srchadmin.dll' }
+    @{ id='pagefile';tier='Abrir'; causes=@('pages'); title='Archivo de paginacion'; desc='Abre opciones de rendimiento (Opciones avanzadas > Memoria virtual).'; open='SystemPropertiesPerformance.exe' }
+    @{ id='graphics';tier='Abrir'; causes='gpu','vram'; title='Graficos de Windows'; desc='Elige que GPU y preferencia usa cada juego. Los ajustes de texturas y sombras van dentro del juego.'; open='ms-settings:display-advancedgraphics' }
+    @{ id='net';     tier='Abrir'; causes='router','isp'; title='Red'; desc='Abre los ajustes de red. Usa cable si puedes, y cierra descargas y VPN.'; open='ms-settings:network' }
+  )
+}
+
+function Select-Items($title, $items) {
+  $f = New-Object Windows.Forms.Form; $f.Text = $title; $f.ClientSize = '380,360'; $f.StartPosition = 'CenterScreen'; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.TopMost = $true
+  $l = New-Object Windows.Forms.CheckedListBox; $l.SetBounds(10,10,360,300); $l.CheckOnClick = $true
+  foreach ($i in $items) { [void]$l.Items.Add($i) }
+  $ok = New-Object Windows.Forms.Button; $ok.Text = 'Aceptar'; $ok.SetBounds(200,320,80,28); $ok.DialogResult = 'OK'
+  $no = New-Object Windows.Forms.Button; $no.Text = 'Cancelar'; $no.SetBounds(290,320,80,28); $no.DialogResult = 'Cancel'
+  $f.Controls.AddRange(@($l,$ok,$no)); $f.AcceptButton = $ok; $f.CancelButton = $no
+  if ($f.ShowDialog() -eq 'OK') { @($l.CheckedItems | % { [string]$_ }) } else { @() }
+}
+function Confirm-Fix($text) { [Windows.Forms.MessageBox]::Show($text,'StutterHunter','YesNo','Question') -eq 'Yes' }
+
+function Invoke-Fix($id) {
+  $fix = Get-FixCatalog | ? { $_.id -eq $id }
+  if ($fix.tier -eq 'Abrir') {
+    try { if ($fix.arg) { Start-Process $fix.open $fix.arg } else { Start-Process $fix.open } } catch { Log "arreglo $id`: $_" }
+    return
+  }
+  if ($script:curGame) { [Windows.Forms.MessageBox]::Show('Hay un juego en marcha. Aplica los arreglos cuando lo cierres.','StutterHunter') | Out-Null; return }
+  switch ($id) {
+    'close' {
+      $apps = @(Get-HeavyApps); if (-not $apps.Count) { [Windows.Forms.MessageBox]::Show('No hay programas grandes que cerrar.','StutterHunter') | Out-Null; return }
+      $sel = @(Select-Items 'Que programas cierro?' ($apps | % { "$($_.name)  ($($_.mb) MB)" })) | % { $_ -replace '\s+\(\d+ MB\)$','' }
+      if ($sel -and (Confirm-Fix "Voy a cerrar: $($sel -join ', ').`nPerderas lo que no hayas guardado. Continuar?")) { $sel | % { Close-App $_ } }
+    }
+    'startup' {
+      $apps = @(Get-StartupApps); if (-not $apps.Count) { [Windows.Forms.MessageBox]::Show('No hay programas activados en el inicio de tu usuario.','StutterHunter') | Out-Null; return }
+      $sel = @(Select-Items 'Cuales NO deben arrancar con Windows?' $apps)
+      if ($sel -and (Confirm-Fix "Dejaran de arrancar con Windows: $($sel -join ', ').`nContinuar?")) { $sel | % { Disable-Startup $_ } }
+    }
+    'power' { if (Confirm-Fix 'Cambiar el plan de energia a Alto rendimiento?') { if (-not (Set-PowerHigh)) { [Windows.Forms.MessageBox]::Show('Este PC no tiene el plan Alto rendimiento.','StutterHunter') | Out-Null } } }
+    'dvr'   { if (Confirm-Fix 'Desactivar la grabacion en segundo plano de Xbox (Game DVR)?') { Disable-GameDvr } }
+  }
+}
+
+function New-FixForm {
+  $f = New-Object Windows.Forms.Form; $f.Text = 'StutterHunter - Arreglar'; $f.ClientSize = '660,560'; $f.StartPosition = 'CenterScreen'
+  $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.BackColor = [Drawing.Color]::FromArgb(18,21,28); $f.ForeColor = [Drawing.Color]::WhiteSmoke
+  $f.Font = New-Object Drawing.Font('Segoe UI',9)
+  $p = New-Object Windows.Forms.FlowLayoutPanel; $p.SetBounds(0,0,660,510); $p.FlowDirection = 'TopDown'; $p.WrapContents = $false; $p.AutoScroll = $true; $p.Padding = '10,10,0,0'
+  $head = { param($t) $h = New-Object Windows.Forms.Label; $h.Text = $t; $h.AutoSize = $true; $h.Font = New-Object Drawing.Font('Segoe UI',12,[Drawing.FontStyle]::Bold); $h.Margin = '0,8,0,6'; $p.Controls.Add($h) }
+  $row = { param($title,$desc,$button,$id)
+    $r = New-Object Windows.Forms.Panel; $r.Size = '615,66'; $r.BackColor = [Drawing.Color]::FromArgb(28,33,44); $r.Margin = '0,0,0,6'
+    $a = New-Object Windows.Forms.Label; $a.Text = $title; $a.Font = New-Object Drawing.Font('Segoe UI',9.5,[Drawing.FontStyle]::Bold); $a.SetBounds(10,6,485,20); $a.AutoEllipsis = $true
+    $b = New-Object Windows.Forms.Label; $b.Text = $desc; $b.SetBounds(10,28,485,36); $b.ForeColor = [Drawing.Color]::Silver; $b.AutoEllipsis = $true
+    (New-Object Windows.Forms.ToolTip).SetToolTip($b, $desc)
+    $r.Controls.AddRange(@($a,$b))
+    if ($button) { $c = New-Object Windows.Forms.Button; $c.Text = $button; $c.Tag = $id; $c.SetBounds(505,18,100,30); $c.FlatStyle = 'Flat'; $c.Add_Click({ Invoke-Fix $this.Tag }); $r.Controls.Add($c) }
+    $p.Controls.Add($r) }
+  $cat = Get-FixCatalog; $seen = @($script:seen.Keys)
+  $hit = @($cat | ? { @($_.causes | ? { $seen -contains $_ }).Count })
+  $rest = @($cat | ? { $hit.id -notcontains $_.id -and $_.tier -eq 'Arreglar' })
+  & $head 'Segun lo detectado'
+  if (-not $seen.Count) { & $row 'Todavia no se ha detectado ningun problema' 'Juega un rato con StutterHunter abierto. Las causas que encuentre apareceran aqui.' $null $null }
+  foreach ($x in $hit) { & $row "$($x.title)" $x.desc $(if ($x.tier -eq 'Abrir') { 'Abrir' } else { 'Arreglar' }) $x.id }
+  foreach ($k in $seen) { if (-not @($cat | ? { $_.causes -contains $k }).Count) { & $row "Consejo: $($script:seen[$k].text)" $script:seen[$k].fix $null $null } }
+  & $head 'Otros arreglos'
+  foreach ($x in $rest) { & $row $x.title $x.desc 'Arreglar' $x.id }
+  $u = New-Object Windows.Forms.Button; $u.Text = 'Deshacer arreglos'; $u.SetBounds(10,518,150,30); $u.FlatStyle = 'Flat'
+  $u.Add_Click({
+    if (-not @(Get-Undo).Count) { [Windows.Forms.MessageBox]::Show('No hay nada que deshacer.','StutterHunter') | Out-Null }
+    elseif (Confirm-Fix "Deshacer $(@(Get-Undo).Count) cambios hechos por StutterHunter?") { $n = Undo-Fixes; [Windows.Forms.MessageBox]::Show("Deshechos: $n",'StutterHunter') | Out-Null }
+  })
+  $f.Controls.AddRange(@($p,$u))
+  $f
+}
+function Show-Fixes {
+  if ($script:fixForm -and -not $script:fixForm.IsDisposed) { $script:fixForm.Activate(); return }
+  $script:fixForm = New-FixForm; $script:fixForm.Show(); $script:fixForm.Activate()
+}
+$mFix.Add_Click({ Show-Fixes })
+$tray.Add_BalloonTipClicked({ if (-not $script:curGame -and $script:seen.Count) { Show-Fixes } })
 
 $timer = New-Object Windows.Forms.Timer; $timer.Interval = 1500
 $timer.Add_Tick({

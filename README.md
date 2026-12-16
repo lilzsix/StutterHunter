@@ -46,6 +46,8 @@ Sin grabar fotogramas sigue vigilando PC y red, pero no ve el frametime.
 
 **Soluciones:** junto a cada causa el aviso, el registro y el informe dicen que hacer (cerrar un programa, bajar un ajuste, exclusion del antivirus, cable de red...).
 
+**Arreglar problemas:** clic derecho > *Arreglar problemas...* (o clic en el aviso, fuera del juego). *Arreglar* aplica el cambio tras confirmar y se puede deshacer (salvo cerrar programas); *Abrir* te lleva al ajuste de Windows; el resto son consejos. No toca antivirus, anticheats ni procesos de Windows.
+
 **Actualizaciones:** al abrirse (y una vez al día, sin juego en marcha) consulta GitHub; si hay versión nueva te pregunta antes de instalarla. También en el menú: *Buscar actualizaciones*. Para desactivarlo: `"autoUpdate": false` en `config.json`.
 
 **Parar la grabación:** clic derecho → **Parar grabación de fotogramas** (acepta el aviso de Windows, porque PresentMon corre con administrador). Salir de StutterHunter no para PresentMon.
