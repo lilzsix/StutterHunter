@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+- Corrige el reinicio tras actualizar (los archivos se instalaban pero el programa no se volvia a abrir y avisaba de un error).
+- Cerrar programas solo lista apps con ventana y nunca fuerza el cierre.
+- Prueba nueva `tests/Test-Update.ps1`.
+
 ## 0.6.0
 - Ventana **Arreglar problemas**: botones para cerrar programas, quitarlos del inicio de Windows, plan de energia y grabacion de Xbox (con confirmacion y **Deshacer**), atajos a ajustes de Windows y consejos segun lo detectado.
 - Prueba nueva `tests/Test-Fixes.ps1`.

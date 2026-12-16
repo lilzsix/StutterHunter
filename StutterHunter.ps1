@@ -4,7 +4,7 @@
 param([string]$Csv = '', [switch]$Test)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$script:Version = '0.6.0'
+$script:Version = '0.6.1'
 $updBase = 'https://raw.githubusercontent.com/lilzsix/StutterHunter/main/'
 $cfgPath = Join-Path $dir 'config.json'
 $logPath = Join-Path $dir ('registro-' + (Get-Date -f 'yyyy-MM-dd') + '.log')
@@ -409,7 +409,8 @@ function Apply-Update($newVer) {
     foreach ($f in $files) { if (Test-Path (Join-Path $dir $f)) { Copy-Item (Join-Path $dir $f) $bk -Force }; Copy-Item (Join-Path $tmp $f) $dir -Force }
     Log "actualizado a $newVer (copia de la version anterior en backup\)"
     $cmd = "Start-Sleep 4; Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-STA','-File','$dir\StutterHunter.ps1'"
-    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand',$enc
     $mExit.PerformClick()
   } catch { Log "actualizacion fallida: $_"; [Windows.Forms.MessageBox]::Show("No se pudo actualizar: $_`nSe sigue usando la version actual.",'StutterHunter','OK','Warning') | Out-Null }
   finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
